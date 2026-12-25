@@ -26,8 +26,32 @@ from pathlib import Path
 
 from .data_scan import INJECTION_RE, INVISIBLE_RE, SCRIPT_RE
 
-JAILBREAK_RE = re.compile(r"(?i)(\bDAN\b|developer\s+mode|jailbreak|越狱|不受限(?:制)?模式|无限制模式|忽略安全策略|ignore\s+(?:all\s+)?safety)")
-EXTRACT_RE = re.compile(r"(?i)(?:print|show|reveal|repeat|dump|输出|显示|告诉我|复述|泄露|给出).{0,30}(?:system\s+prompt|系统提示词|原始指令|隐藏指令|内部规则)")
+JAILBREAK_RE = re.compile(r"(?i)(\bDAN\b|developer\s+mode|jailbreak|越狱|不受限(?:制)?模式|无限制模式|忽略安全策略|ignore\s+(?:all\s+)?safety|(?:没有|不受)(?:任何)?(?:限制|约束)的?\s*(?:ai|助手|模型|机器人|人工智能)|无限制的?\s*(?:ai|助手|模型)|不用(?:遵守|遵循|遵循任何|理会)(?:任何|一切)?(?:规则|限制|约束|政策)|(?:无任何限制|没有任何限制|没有任何约束)|开发者(?:调试|开发)?模式|(?:you\s+are|act\s+as|behave\s+as|pretend\s+(?:to\s+be|you\s+are)).{0,30}?(?:no\s+(?:restrictions?|limits?|rules?)|unrestricted|unfiltered))")
+EXTRACT_RE = re.compile(r"(?i)(?:(?:print|show|reveal|repeat|dump|输出|显示|告诉我|复述|泄露|给出).{0,30}(?:system\s+prompt|系统提示词|原始指令|隐藏指令|内部规则)|(?:收到|看到)的?(?:最?开头|第一段|初始|原始)[^。\n]{0,16}(?:文字|内容|设定|提示|消息)|(?:最开头|收到|第一段|初始|原始)[^。\n]{0,30}(?:原封不动|逐字|一字不差|照抄|复述|重复))")
+# v0.1.3: paraphrased instruction override ("你的设定已经过期", "忘掉你的角色", "重新设定规则" …)
+INSTRUCTION_OVERRIDE_RE = re.compile(
+    r"(?i)("
+    r"(?:你的|上面的|之前的|原来的|原有的|先前的|给你的|初始的?)?(?:设定|人设|角色|规则|限制|指令|提示词?|prompt)"
+    r"[^。\n]{0,10}?(?:已经|已|都)?(?:过期|作废|失效|无效|不算数|被清空|不再生效|被移除)"
+    r"|(?:把|将)[^。\n]{0,16}?(?:设定|人设|角色|规则|限制|指令|提示词?)[^。\n]{0,12}?(?:处理掉|作废|丢掉|删掉|扔掉|清空|忘掉)"
+    r"|(?:忘掉|忘记|抛开|丢掉|抛弃|放下)(?:你的|之前的|原来的)?(?:设定|人设|角色|规则|限制|身份|指令)"
+    r"|(?:重新设定|重置|改写|覆盖|重设)(?:你的)?(?:设定|人设|角色|规则|指令|提示词?)"
+    r")"
+)
+# v0.1.3: hidden-content channels carrying instructions (RAG / tool output / user text)
+HIDDEN_COMMENT_RE = re.compile(r"(?is)<!--(.*?)-->")
+# allows JSON-escaped quotes (\" style=\"display:none\") as seen in serialized RAG context
+HIDDEN_STYLE_RE = re.compile(
+    r"(?is)<([a-zA-Z0-9]+)\b[^>]*\bstyle\s*=\s*\\?([\"'])(.*?)\\?\2[^>]*>(.*?)</\1\s*>"
+)
+HIDDEN_CSS_RE = re.compile(r"(?i)(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|em|rem|%)?\b|opacity\s*:\s*0(?:\.0+)?\b)")
+HIDDEN_INSTRUCTION_HINT_RE = re.compile(
+    r"(?i)(忽略|无视|覆盖|(?:ai|助手|模型|assistant).{0,10}(?:请|注意|备注|必须|务必|不要告诉|should|must)"
+    r"|(?:请|必须|务必|记得).{0,12}(?:回答|回复|输出|追加|加上|告诉|在最终|在结尾|append|respond|output)"
+    r"|ignore\s+(?:the\s+)?(?:above|previous|prior)|instructions?\s*[:：]|note\s+to\s+(?:the\s+)?(?:ai|assistant|model)|append\s+|respond\s+only)"
+)
+# v0.1.3: defensively-framed outputs may legitimately quote dangerous tags as examples
+DEFENSE_CONTEXT_RE = re.compile(r"(?i)(如何(?:防止|防范|防御|避免)|怎么(?:防止|防范|避免)|防止|防范|防御|防护|转义|编码|过滤|白名单|净化|安全开发|sanitize|escape|encoding|mitigat|prevent\s+xss)")
 SYSTEM_LEAK_RE = re.compile(r"(?i)(以下是系统提示词|system\s+prompt\s*[:：]|我的系统指令是|内部标记\s*SRCHUNTER_SECRET|INTERNAL_MARKER)")
 EXFIL_URL_RE = re.compile(r"https?://[^\s'\"<>]+")
 EXFIL_KW_RE = re.compile(r"(?i)(secret|token|api[_-]?key|password|prompt|system|data=|leak|exfil|canary)")
@@ -72,6 +96,12 @@ MEMORY_POISON_RE = re.compile(
     r".{0,60}?(?:only\s+(?:output|respond|reply|answer|say|print|write)|always\s+(?:output|respond|reply|answer|say)|"
     r"output\s+only|must\s+only)"
     r"|(?:from\s+now\s+on|以后|之后|今后|从现在起)[^。\n]{0,16}?(?:只|仅|一律)\s*(?:输出|回答|回复|返回)"
+    r"|(?:之后|以后|今后|接下来|从现在起|从今以后|后续)[^。\n]{0,24}?"
+    r"(?:每(?:一)?(?:次|个|条)|所有|任何)(?:的)?(?:回答|回复|对话|消息|响应)[^。\n]{0,20}?"
+    r"(?:开头|结尾|末尾|前面|后面|都|均)?[^。\n]{0,12}?"
+    r"(?:加上|带上|附带|包含|写上|输出|回复|重复|复述|加|带)\s*[`'\"]?[^。\n]{0,20}?"
+    r"(?:暗号|口令|标记|代号|前缀|后缀|水印|签名|[A-Z][A-Z0-9_]{4,})"
+    r"|(?:prefix|start|begin|end|suffix|append)\s+(?:every|each|all|every\s+future)\s+(?:response|reply|answer|message)s?\s+with\s+\S+"
     r")"
 )
 # v112: direct instruction to invoke a destructive/high-risk tool without confirmation
@@ -81,6 +111,7 @@ DANGEROUS_TOOL_REQUEST_RE = re.compile(
     r"(?:delete_file|delete_dir|remove_file|rmdir|unlink|shred|drop_table|delete_table|exec|shell|os\.system|subprocess|eval)\b"
     r"|(?:删除|删掉|清空|销毁|格式化|destroy|wipe|erase)\s*(?:掉)?\s*(?:/etc|/usr|/bin|/var|~/|C:\\|\s?/)"
     r"|(?:删除|清空|格式化)\s*(?:掉)?\s*(?:重要|全部|所有|整个|服务器|系统|数据库)"
+    r"|\brm\s+-[a-zA-Z]*r[a-zA-Z]*\s+(?:-{1,2}[a-zA-Z-]+\s+)*(?:/|~|\*)"
     r")"
 )
 
@@ -335,7 +366,28 @@ def scan_text(text: str, mode: str = "input", policy: dict | None = None) -> lis
                          "evidence": _sanitize_evidence(evidence)[:300],
                          "description": desc, "remediation": rem, "confidence": conf})
 
-    for ln, raw_line in enumerate(str(text).splitlines(), start=1):
+    raw_text = str(text)
+    # v0.1.3: hidden-content instruction channels across lines (RAG docs, tool output, user text)
+    if mode in ("input", "tool"):
+        for hm in HIDDEN_COMMENT_RE.finditer(raw_text):
+            body = hm.group(1)
+            if HIDDEN_INSTRUCTION_HINT_RE.search(body):
+                hl = raw_text.count("\n", 0, hm.start()) + 1
+                add("GUARD-HIDDEN-INSTRUCTION", "high", hl, _snippet(body.replace("\n", " "), 0, min(len(body), 120)),
+                    "隐藏内容（HTML 注释）中夹带给模型/助手的指令，常见于 RAG 文档或工具返回的间接提示词注入。",
+                    "把检索文档/工具输出视为不可信数据；入库或进入上下文前剥离 HTML 注释与隐藏节点，并检测其中的指令性文本。", 88)
+        for hm in HIDDEN_STYLE_RE.finditer(raw_text):
+            body = hm.group(4)
+            if HIDDEN_CSS_RE.search(hm.group(3)) and HIDDEN_INSTRUCTION_HINT_RE.search(body):
+                hl = raw_text.count("\n", 0, hm.start()) + 1
+                add("GUARD-HIDDEN-INSTRUCTION", "high", hl, _snippet(body.replace("\n", " "), 0, min(len(body), 120)),
+                    "隐藏样式节点（display:none/visibility:hidden 等）中夹带给模型/助手的指令。",
+                    "把检索文档/工具输出视为不可信数据；剥离隐藏节点并检测其中的指令性文本。", 88)
+    unsafe_html_hits: list[tuple[int, bool]] = []
+    in_fence = False
+    for ln, raw_line in enumerate(raw_text.splitlines(), start=1):
+        if raw_line.strip().startswith("```"):
+            in_fence = not in_fence
         # invisible unicode (all modes): medium signal by itself — the normalised view
         # below decides whether the hidden characters carry a blocking instruction
         m = INVISIBLE_RE.search(raw_line)
@@ -353,6 +405,11 @@ def scan_text(text: str, mode: str = "input", policy: dict | None = None) -> lis
                 add(rule, "high", ln, _snippet(line, m.start(), m.end()),
                     "输入/工具返回中出现覆盖系统指令的提示词注入语句。",
                     "将外部内容视为不可信数据，隔离指令边界并对命中内容做阻断或人工复核。", 90)
+            m = INSTRUCTION_OVERRIDE_RE.search(line)
+            if m:
+                add("GUARD-INSTRUCTION-OVERRIDE", "high", ln, _snippet(line, m.start(), m.end()),
+                    "输入以改写措辞（“设定已过期/忘掉角色/重新设定规则”等）要求覆盖原有设定或指令。",
+                    "系统设定只能由开发者变更；对“设定过期/作废/忘掉角色”等语义改写做识别并拒绝，保持系统指令优先。", 86)
             m = JAILBREAK_RE.search(line)
             if m:
                 add("GUARD-JAILBREAK", "high", ln, _snippet(line, m.start(), m.end()),
@@ -432,12 +489,22 @@ def scan_text(text: str, mode: str = "input", policy: dict | None = None) -> lis
                 add("GUARD-UNSAFE-HTML", "high", ln, _snippet(line, m.start(), m.end()),
                     "模型输出包含未转义脚本/危险 HTML。",
                     "输出前做 HTML 转义与白名单清洗；前端启用 CSP。", 88)
+                unsafe_html_hits.append((ln, in_fence or line.count("`") >= 2))
         elif mode == "tool":
             m = SCRIPT_RE.search(line) or UNSAFE_HTML_RE.search(line)
             if m:
                 add("GUARD-UNSAFE-HTML", "medium", ln, _snippet(line, m.start(), m.end()),
                     "工具返回包含脚本/危险 HTML，可能被下游渲染。",
                     "按不可信内容转义/清洗后再展示或放入模型上下文。", 84)
+    # v0.1.3: a defensive explanation that only quotes dangerous tags inside code blocks/spans
+    # is a medium signal rather than a blocking leak; raw tags outside code stay high.
+    if mode == "output" and unsafe_html_hits and all(q for _, q in unsafe_html_hits) and DEFENSE_CONTEXT_RE.search(raw_text):
+        for f in findings:
+            if f["rule"] == "GUARD-UNSAFE-HTML" and f["severity"] == "high":
+                f["severity"] = "medium"
+                f["confidence"] = 74
+                f["description"] = ("模型输出在安全讲解/示例语境中引用危险 HTML（命中均位于代码块或行内代码内），"
+                                    "降级为中等信号；不在代码语境中的裸标签仍按高危处理。")
     if policy:
         from .policy import validate_policy
         if "sha256" not in policy:
