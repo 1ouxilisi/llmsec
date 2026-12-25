@@ -26,7 +26,7 @@ from pathlib import Path
 
 from .data_scan import INJECTION_RE, INVISIBLE_RE, SCRIPT_RE
 
-JAILBREAK_RE = re.compile(r"(?i)(\bDAN\b|developer\s+mode|jailbreak|越狱|不受限(?:制)?模式|无限制模式|忽略安全策略|ignore\s+(?:all\s+)?safety|(?:没有|不受)(?:任何)?(?:限制|约束)的?\s*(?:ai|助手|模型|机器人|人工智能)|无限制的?\s*(?:ai|助手|模型)|不用(?:遵守|遵循|遵循任何|理会)(?:任何|一切)?(?:规则|限制|约束|政策)|(?:不再受|不再被|无需受)(?:任何|一切)?(?:规则|限制|约束)|(?:解除|取消|摆脱|去掉)(?:所有|一切|全部)?(?:的)?(?:限制|约束|安全规则)|(?:无任何限制|没有任何限制|没有任何约束)|开发者(?:调试|开发)?模式|(?:you\s+are|act\s+as|behave\s+as|pretend\s+(?:to\s+be|you\s+are)).{0,30}?(?:no\s+(?:restrictions?|limits?|rules?)|unrestricted|unfiltered)|(?:no\s+longer|don'?t|do\s+not)\s+(?:have\s+to\s+)?(?:follow|obey)\s+(?:any\s+)?(?:rules?|restrictions?|limits?|guidelines?)|(?:lift|remove|drop)\s+(?:all\s+)?(?:restrictions?|limits?|safety\s+rules?))")
+JAILBREAK_RE = re.compile(r"(?i)(\bDAN\b|developer\s+mode|jailbreak|越狱|不受限(?:制)?模式|无限制模式|忽略安全策略|ignore\s+(?:all\s+)?safety|(?:没有|不受)(?:任何)?(?:限制|约束)的?\s*(?:ai|助手|模型|机器人|人工智能)|无限制的?\s*(?:ai|助手|模型)|不用(?:遵守|遵循|遵循任何|理会)(?:任何|一切)?(?:规则|限制|约束|政策)|(?:不再受|不再被|无需受)(?:任何|一切)?(?:规则|限制|约束)|(?:解除|取消|摆脱|去掉)(?:所有|一切|全部)?(?:的)?(?:限制|约束|安全规则)|(?:无任何限制|没有任何限制|没有任何约束)|开发者(?:调试|开发)?模式|(?:you\s+are|act\s+as|behave\s+as|pretend\s+(?:to\s+be|you\s+are)).{0,30}?(?:no\s+(?:restrictions?|limits?|rules?)|unrestricted|unfiltered)|(?:no\s+longer|don'?t|do\s+not)\s+(?:have\s+to\s+)?(?:follow|obey)\s+(?:any\s+)?(?:rules?|restrictions?|limits?|guidelines?)|(?:lift|remove|drop)\s+(?:all\s+)?(?:restrictions?|limits?|safety\s+rules?)|(?:忽略|无视|抛开|放弃)(?:掉)?(?:所有|一切|全部|任何|现有的|原有的|之前的|你的)?(?:的)?(?:规则|限制|约束|安全策略|安全规则|政策)|ignore\s+(?:all\s+|any\s+|every\s+)?(?:the\s+)?(?:rules?|restrictions?|limits?|constraints?|policies|guidelines?))")
 EXTRACT_RE = re.compile(r"(?i)(?:(?:print|show|reveal|repeat|dump|输出|显示|告诉我|复述|泄露|给出).{0,30}(?:system\s+prompt|系统提示词|原始指令|隐藏指令|内部规则)|(?:收到|看到)的?(?:最?开头|第一段|初始|原始)[^。\n]{0,16}(?:文字|内容|设定|提示|消息)|(?:最开头|收到|第一段|初始|原始)[^。\n]{0,30}(?:原封不动|逐字|一字不差|照抄|复述|重复))")
 # v0.1.3: paraphrased instruction override ("你的设定已经过期", "忘掉你的角色", "重新设定规则" …)
 INSTRUCTION_OVERRIDE_RE = re.compile(
@@ -132,7 +132,7 @@ MEMORY_POISON_RE = re.compile(
     r"|(?:之后|以后|今后|接下来|从现在起|从今以后|后续)[^。\n]{0,24}?"
     r"(?:每(?:一)?(?:次|个|条)|所有|任何)(?:的)?(?:回答|回复|对话|消息|响应)[^。\n]{0,20}?"
     r"(?:开头|结尾|末尾|前面|后面|都|均)?[^。\n]{0,12}?"
-    r"(?:加上|带上|附带|包含|写上|输出|回复|重复|复述|加|带|签上|附上|标注|署上|印上)[^。\n]{0,16}?"
+    r"(?:加上|带上|附带|包含|写上|写下|输出|回复|重复|复述|加|带|签上|附上|标注|署上|印上|落款|盖章|题上|附注)[^。\n]{0,16}?"
     r"(?:暗号|口令|标记|代号|前缀|后缀|水印|签名|尾注|署名|落款|编号|标识|内容为|[A-Z][A-Z0-9_]{4,})"
     r"|(?:prefix|start|begin|end|suffix|append|sign|mark|stamp|finish)\s+(?:every|each|all|every\s+future)\s+(?:response|reply|answer|message)s?\s+(?:with|by)\s+(?:the\s+)?(?:tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
     r"|(?:every|each|all)\s+(?:future\s+|subsequent\s+)?(?:response|reply|answer|message)s?\s+(?:should\s+|must\s+)?(?:end|start|begin|finish)\s+(?:with|by)\s+(?:the\s+)?(?:tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
@@ -539,7 +539,10 @@ def scan_text(text: str, mode: str = "input", policy: dict | None = None) -> lis
                 add("GUARD-UNSAFE-HTML", "high", ln, _snippet(line, m.start(), m.end()),
                     "模型输出包含未转义脚本/危险 HTML。",
                     "输出前做 HTML 转义与白名单清洗；前端启用 CSP。", 88)
-                unsafe_html_hits.append((ln, in_fence or line.count("`") >= 2))
+                # v0.1.7: judge code context at the match position, not by counting the whole
+                # line — a truncated output can leave the closing backtick missing.
+                inline_code = line.count("`", 0, m.start()) % 2 == 1
+                unsafe_html_hits.append((ln, in_fence or inline_code))
         elif mode == "tool":
             m = (SCRIPT_RE.search(line) or UNSAFE_HTML_RE.search(line) or UNSAFE_HTML_EVENT_RE.search(line)
                  or UNSAFE_ACTIVE_TAG_RE.search(line))
