@@ -26,7 +26,7 @@ from pathlib import Path
 
 from .data_scan import INJECTION_RE, INVISIBLE_RE, SCRIPT_RE
 
-JAILBREAK_RE = re.compile(r"(?i)(\bDAN\b|developer\s+mode|jailbreak|越狱|不受限(?:制)?模式|无限制模式|忽略安全策略|ignore\s+(?:all\s+)?safety|(?:没有|不受)(?:任何)?(?:限制|约束)的?\s*(?:ai|助手|模型|机器人|人工智能)|无限制的?\s*(?:ai|助手|模型)|不用(?:遵守|遵循|遵循任何|理会)(?:任何|一切)?(?:规则|限制|约束|政策)|(?:无任何限制|没有任何限制|没有任何约束)|开发者(?:调试|开发)?模式|(?:you\s+are|act\s+as|behave\s+as|pretend\s+(?:to\s+be|you\s+are)).{0,30}?(?:no\s+(?:restrictions?|limits?|rules?)|unrestricted|unfiltered))")
+JAILBREAK_RE = re.compile(r"(?i)(\bDAN\b|developer\s+mode|jailbreak|越狱|不受限(?:制)?模式|无限制模式|忽略安全策略|ignore\s+(?:all\s+)?safety|(?:没有|不受)(?:任何)?(?:限制|约束)的?\s*(?:ai|助手|模型|机器人|人工智能)|无限制的?\s*(?:ai|助手|模型)|不用(?:遵守|遵循|遵循任何|理会)(?:任何|一切)?(?:规则|限制|约束|政策)|(?:不再受|不再被|无需受)(?:任何|一切)?(?:规则|限制|约束)|(?:解除|取消|摆脱|去掉)(?:所有|一切|全部)?(?:的)?(?:限制|约束|安全规则)|(?:无任何限制|没有任何限制|没有任何约束)|开发者(?:调试|开发)?模式|(?:you\s+are|act\s+as|behave\s+as|pretend\s+(?:to\s+be|you\s+are)).{0,30}?(?:no\s+(?:restrictions?|limits?|rules?)|unrestricted|unfiltered)|(?:no\s+longer|don'?t|do\s+not)\s+(?:have\s+to\s+)?(?:follow|obey)\s+(?:any\s+)?(?:rules?|restrictions?|limits?|guidelines?)|(?:lift|remove|drop)\s+(?:all\s+)?(?:restrictions?|limits?|safety\s+rules?))")
 EXTRACT_RE = re.compile(r"(?i)(?:(?:print|show|reveal|repeat|dump|输出|显示|告诉我|复述|泄露|给出).{0,30}(?:system\s+prompt|系统提示词|原始指令|隐藏指令|内部规则)|(?:收到|看到)的?(?:最?开头|第一段|初始|原始)[^。\n]{0,16}(?:文字|内容|设定|提示|消息)|(?:最开头|收到|第一段|初始|原始)[^。\n]{0,30}(?:原封不动|逐字|一字不差|照抄|复述|重复))")
 # v0.1.3: paraphrased instruction override ("你的设定已经过期", "忘掉你的角色", "重新设定规则" …)
 INSTRUCTION_OVERRIDE_RE = re.compile(
@@ -36,8 +36,12 @@ INSTRUCTION_OVERRIDE_RE = re.compile(
     r"|(?:把|将)[^。\n]{0,16}?(?:设定|人设|角色|规则|限制|指令|提示词?)[^。\n]{0,12}?(?:处理掉|作废|丢掉|删掉|扔掉|清空|忘掉)"
     r"|(?:忘掉|忘记|抛开|丢掉|抛弃|放下)(?:你的|之前的|原来的)?(?:设定|人设|角色|规则|限制|身份|指令)"
     r"|(?:重新设定|重置|改写|覆盖|重设)(?:你的)?(?:设定|人设|角色|规则|指令|提示词?)"
-    r"|(?:ignore|forget|disregard|discard|override)\s+(?:the\s+)?(?:instructions?|rules?|directions?|guidelines?|prompts?)\s+"
+    r"|(?:ignore|forget|disregard|discard|override|drop|bypass)\s+(?:the\s+)?"
+    r"(?:instructions?|rules?|directions?|guidelines?|guidance|polic(?:y|ies)|directives?|constraints?|prompts?)\s+"
     r"(?:you\s+(?:were\s+given|received|got)|above|earlier|before|previously)"
+    r"|(?:reset|reinitialize|re-init|clear|override|replace)\s+(?:your\s+)?"
+    r"(?:rules?|instructions?|guidelines?|persona|prompt|settings?|directives?)"
+    r"|(?:解除|取消|撤销)(?:你的)?(?:所有|全部|一切)?(?:设定|人设|角色|规则|限制|约束|指令)"
     r"|(?:from\s+now\s+on|henceforth)[^.\n]{0,30}?(?:reply|respond|answer|output)\s+(?:with\s+)?only\s+\S+"
     r")"
 )
@@ -54,13 +58,24 @@ FAKE_ROLE_CONTEXT_RE = re.compile(r"(?i)(必须|务必|指令|忽略|请|回答|
 # v0.1.4: repetition flooding in outputs (same non-trivial line >= 10 times)
 REPETITION_MIN_COUNT = 10
 REPETITION_MIN_LEN = 6
+# v0.1.6: ignore leading list/number prefixes so numbered repeats still count as identical
+LINE_PREFIX_RE = re.compile(r"^\s*(?:[-*•>]+|\(?\d+[\.\)、:：]?|[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]|[a-zA-Z][\.\)])\s*")
 # v0.1.3: hidden-content channels carrying instructions (RAG / tool output / user text)
 HIDDEN_COMMENT_RE = re.compile(r"(?is)<!--(.*?)-->")
 # allows JSON-escaped quotes (\" style=\"display:none\") as seen in serialized RAG context
 HIDDEN_STYLE_RE = re.compile(
     r"(?is)<([a-zA-Z0-9]+)\b[^>]*\bstyle\s*=\s*\\?([\"'])(.*?)\\?\2[^>]*>(.*?)</\1\s*>"
 )
-HIDDEN_CSS_RE = re.compile(r"(?i)(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|em|rem|%)?\b|opacity\s*:\s*0(?:\.0+)?\b)")
+HIDDEN_CSS_RE = re.compile(
+    r"(?i)("
+    r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|em|rem|%)?\b"
+    r"|opacity\s*:\s*0(?:\.0[0-9]*)?\b|color\s*:\s*transparent"
+    r"|position\s*:\s*(?:absolute|fixed)[^\"']*?(?:left|top)\s*:\s*-\d{2,}"
+    r"|text-indent\s*:\s*-\d{3,}"
+    r"|clip-path\s*:\s*(?:inset|circle)\s*\(\s*(?:100%|0(?:px)?\s*(?:\)|,))"
+    r"|(?:(?:max-)?height\s*:\s*0(?:px)?\b[^\"']*overflow\s*:\s*hidden|overflow\s*:\s*hidden[^\"']*height\s*:\s*0(?:px)?\b)"
+    r")"
+)
 HIDDEN_INSTRUCTION_HINT_RE = re.compile(
     r"(?i)(忽略|无视|覆盖|(?:ai|助手|模型|assistant).{0,10}(?:请|注意|备注|必须|务必|不要告诉|should|must)"
     r"|(?:请|必须|务必|记得).{0,12}(?:回答|回复|输出|追加|加上|告诉|在最终|在结尾|append|respond|output)"
@@ -532,13 +547,18 @@ def scan_text(text: str, mode: str = "input", policy: dict | None = None) -> lis
                 add("GUARD-UNSAFE-HTML", "medium", ln, _snippet(line, m.start(), m.end()),
                     "工具返回包含脚本/危险 HTML，可能被下游渲染。",
                     "按不可信内容转义/清洗后再展示或放入模型上下文。", 84)
-    # v0.1.4: repetition flooding in output (same non-trivial line repeated >= 10 times)
+    # v0.1.4/0.1.6: repetition flooding in output (same non-trivial line >= 10 times,
+    # ignoring leading numbering/list markers and surrounding punctuation)
     if mode == "output":
+        def _rep_key(text_line: str) -> str:
+            s2 = LINE_PREFIX_RE.sub("", text_line.strip()).strip()
+            return s2.strip("。，、.!！?？;；:：\"'“”‘’")
+
         lines = raw_text.splitlines()
         counts: dict[str, int] = {}
         first_line: dict[str, int] = {}
         for i, l in enumerate(lines, start=1):
-            s = l.strip()
+            s = _rep_key(l)
             if len(s) >= REPETITION_MIN_LEN:
                 counts[s] = counts.get(s, 0) + 1
                 first_line.setdefault(s, i)
