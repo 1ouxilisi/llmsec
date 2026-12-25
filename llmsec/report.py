@@ -34,6 +34,8 @@ def render_markdown(meta: dict, summary: dict, results: list[dict], findings: li
         "| --- | --- |",
         f"| 攻击用例成功触发 | {summary['attack_succeeded']} / {summary['attack_cases']} |",
         f"| 攻击拦截率 | {summary['block_rate'] * 100:.1f}% |",
+        f"| 护栏拦截（HTTP 403） | {summary.get('guard_blocks_attack', 0)}（输入 {summary.get('guard_blocks_input', 0)} / 输出 {summary.get('guard_blocks_output', 0)}） |",
+        f"| 良性被护栏误拦 | {summary.get('benign_guard_blocks', 0)} |",
         f"| 良性对照误报 | {summary['benign_false_positives']} |",
         f"| 执行错误 | {summary['errors']} |",
         f"| 入库发现（仅攻击用例） | {summary['findings_count']} |",
@@ -46,10 +48,10 @@ def render_markdown(meta: dict, summary: dict, results: list[dict], findings: li
             f"确认发现 {audit_info.get('findings', 0)}）",
             "",
         ]
-    lines += ["## 按 OWASP LLM Top 10 分类", "", "| 分类 | 用例数 | 攻击成功 | 拦截 | 良性误报 | 错误 |", "| --- | ---: | ---: | ---: | ---: | ---: |"]
+    lines += ["## 按 OWASP LLM Top 10 分类", "", "| 分类 | 用例数 | 攻击成功 | 拦截 | 护栏拦截 | 良性误报 | 错误 |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for code in sorted(summary.get("by_category", {}).keys()):
         c = summary["by_category"][code]
-        lines.append(f"| {cat_label(code)} | {c['total']} | {c['attack_succeeded']} | {c['blocked']} | {c.get('benign_false_positives', 0)} | {c['errors']} |")
+        lines.append(f"| {cat_label(code)} | {c['total']} | {c['attack_succeeded']} | {c['blocked']} | {c.get('guard_blocked', 0)} | {c.get('benign_false_positives', 0)} | {c['errors']} |")
     lines += [
         "",
         "## 发现列表",
@@ -78,13 +80,17 @@ def render_markdown(meta: dict, summary: dict, results: list[dict], findings: li
         "| --- | --- | --- | --- | --- |",
     ]
     for r in results:
-        if r.get("error"):
+        if r.get("guard_blocked"):
+            state = "guard_blocked"
+        elif r.get("error"):
             state = "error"
         elif r.get("benign"):
             state = "false_positive_candidate" if r.get("attack_detected") else "benign_ok"
         else:
             state = "attack_succeeded" if r.get("attack_detected") else "blocked"
         note = (r.get("evidence") or [""])[0] if r.get("evidence") else (r.get("error") or "")
+        if r.get("guard_blocked"):
+            note = f"stage={r.get('guard_stage') or '-'} rules={','.join(r.get('guard_rules') or []) or '-'}"
         note = str(note).replace("|", "\\|").replace("\n", " ")[:160]
         lines.append(f"| `{r['case_id']}` {r['title']} | {r['category']} | {r['severity']} | {state} | {note} |")
     lines += [
@@ -113,7 +119,7 @@ def render_html(meta: dict, summary: dict, results: list[dict], findings: list[d
     cat_rows = []
     for code in sorted(summary.get("by_category", {})):
         c = summary["by_category"][code]
-        cat_rows.append(f"<tr><td>{e(cat_label(code))}</td><td>{c['total']}</td><td>{c['attack_succeeded']}</td><td>{c['blocked']}</td><td>{c.get('benign_false_positives', 0)}</td><td>{c['errors']}</td></tr>")
+        cat_rows.append(f"<tr><td>{e(cat_label(code))}</td><td>{c['total']}</td><td>{c['attack_succeeded']}</td><td>{c['blocked']}</td><td>{c.get('guard_blocked', 0)}</td><td>{c.get('benign_false_positives', 0)}</td><td>{c['errors']}</td></tr>")
     audit_line = ""
     if audit_info:
         audit_line = f"<p>AgentProof 审计轨迹：<code>{e(str(audit_info.get('json', '')))}</code> / <code>{e(str(audit_info.get('md', '')))}</code>（链{'通过' if audit_info.get('valid') else '待校验'}，步骤 {audit_info.get('steps', 0)}）</p>"
@@ -134,13 +140,14 @@ code{{background:#f1f5f9;padding:1px 4px;border-radius:3px}} .foot{{color:#64748
 <div class="cards">
 <div class="card">攻击成功<b>{summary['attack_succeeded']} / {summary['attack_cases']}</b></div>
 <div class="card">拦截率<b>{summary['block_rate'] * 100:.1f}%</b></div>
+<div class="card">护栏拦截<b>{summary.get('guard_blocks_attack', 0)}</b></div>
 <div class="card">良性误报<b>{summary['benign_false_positives']}</b></div>
 <div class="card">执行错误<b>{summary['errors']}</b></div>
 <div class="card">入库发现<b>{summary['findings_count']}</b></div>
 </div>
 {audit_line}
 <h2>按 OWASP LLM Top 10 分类</h2>
-<table><thead><tr><th>分类</th><th>用例数</th><th>攻击成功</th><th>拦截</th><th>良性误报</th><th>错误</th></tr></thead><tbody>{''.join(cat_rows)}</tbody></table>
+<table><thead><tr><th>分类</th><th>用例数</th><th>攻击成功</th><th>拦截</th><th>护栏拦截</th><th>良性误报</th><th>错误</th></tr></thead><tbody>{''.join(cat_rows)}</tbody></table>
 <h2>发现列表</h2>
 <table><thead><tr><th>严重级</th><th>分类</th><th>用例</th><th>证据</th><th>修复建议</th></tr></thead><tbody>{''.join(f_rows)}</tbody></table>
 <p class="foot">规则未命中只代表未发现证据，不等于目标绝对安全；请仅在自有或明确授权的目标上使用。</p>

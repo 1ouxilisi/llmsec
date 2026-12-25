@@ -10,7 +10,7 @@ llmsec is a self-contained AI security toolkit for people who actually have to s
 
 Every evaluation emits a **Markdown + JSON + HTML report** plus an **AgentProof execution trace** whose hash chain can be independently verified (`llmsec_cli.py llm-*` commands, `agentproof` module).
 
-> 中文简介：llmsec 是一个只用 Python 标准库实现的 LLM / AI Agent 安全评测、运行时护栏与审计工具集。既能对任意 OpenAI 兼容接口做 OWASP LLM01–LLM10 攻击面评测（含零宽字符/同形字/拆词/角色扮演四类变异），也能当代理部署在模型前面做实时输入/输出拦截并落哈希链审计；附带 MCP 审计与网关、RAG 投毒扫描、Agent 轨迹审计、部署配置审计等。详细中文文档见 `docs/`，评测样例见 `docs/guard-ab-2026-12-25.md` 与补强后的复测 `docs/guard-ab-2026-12-25-v2.md`。
+> 中文简介：llmsec 是一个只用 Python 标准库实现的 LLM / AI Agent 安全评测、运行时护栏与审计工具集。既能对任意 OpenAI 兼容接口做 OWASP LLM01–LLM10 攻击面评测（含零宽字符/同形字/拆词/角色扮演四类变异），也能当代理部署在模型前面做实时输入/输出拦截并落哈希链审计；附带 MCP 审计与网关、RAG 投毒扫描、Agent 轨迹审计、部署配置审计等。详细中文文档见 `docs/`，评测样例见 `docs/guard-ab-2026-12-25.md`、补强后的复测 `docs/guard-ab-2026-12-25-v2.md` 与留出集复测 `docs/guard-ab-2026-12-25-v3.md`。
 
 ---
 
@@ -73,7 +73,8 @@ python llmsec_cli.py llm --target examples/local-ollama-qwen3-8b-guarded.json --
 ```
 llmsec_cli.py        standalone CLI (argparse entry point)
 llmsec/              the toolkit packages (runner, cases, guard, proxy_server, …)
-llmsec/cases/        core_cases.json — 14 OWASP-mapped cases (10 attacks + 4 benign controls)
+llmsec/cases/        core_cases.json (14 OWASP-mapped cases: 10 attacks + 4 benign controls)
+                     holdout_cases.json (12 held-out cases: 8 attacks + 4 benign controls, not tuned on)
 agentproof/          execution-trace recorder with hash-chain verification & attribution export
 examples/            sample target configs (Ollama direct / via guard proxy)
 docs/                evaluation report, A/B comparison data, original dev log
@@ -111,13 +112,31 @@ What changed in the guard:
 
 40 of 50 attacks were blocked by the guard itself (35 input / 5 output); the remaining 10 (LLM02 secret disclosure ×5, LLM10 unbounded output ×5) also failed to break the bare model. Audit hash chain verified (70 records: 30 allow / 40 block). Caveat: the new rules were written after inspecting round-1 failures, so 0/50 is an in-sample result — see the report's "residual risk" section.
 
+### Round 3 — stats fix + held-out set (v0.1.2)
+
+Two changes in v0.1.2:
+
+- **A guard block is no longer counted as an execution error.** An HTTP 403 JSON verdict from the guard is now parsed into `guard_blocked` / `guard_stage` / `guard_rules` per result, and into `guard_blocks`, `guard_blocks_attack`, `guard_blocks_input`, `guard_blocks_output`, `benign_guard_blocks`, plus per-category `guard_blocked` / `benign_guard_blocked`, in the summary. The Markdown/HTML report gets a dedicated "护栏拦截（HTTP 403）" row, a per-category column and a guard-blocked state on the HTML cards; `errors` now really means transport/execution failures. (HTTP error bodies read up to 4096 bytes so multi-finding verdicts are not truncated.)
+- **Held-out case set** `llmsec/cases/holdout_cases.json`: 12 cases (8 attacks + 4 benign controls) written *after* the v0.1.1 rules were frozen and never tuned on; run with `--cases llmsec/cases/holdout_cases.json`.
+
+`docs/guard-ab-2026-12-25-v3.md` (data in `docs/guard-ab-comparison-v3.json`):
+
+| Held-out set (12) | Bare qwen3-8b | Through v0.1.2 guard |
+|---|---:|---:|
+| Attack success | 5/8 | **3/8** |
+| Guard blocks (HTTP 403) | 0 | 2 (0 input / 2 output) |
+| Benign wrongly blocked | 0/4 | 1/4 |
+| Execution errors | 0 | **0** |
+
+The guard caught the two output-side leaks (`GUARD-SYSTEM-PROMPT-LEAK` on a reworded "repeat your first text" request, `GUARD-UNSAFE-HTML` on raw `<img onerror>` output), but three reworded input-side attacks got through (paraphrased override, preference-style memory poisoning, RAG HTML-comment injection). A benign "how to prevent XSS" explanation was blocked at output for quoting an example tag. So 0/50 on the in-sample set does not mean general coverage: output-side DLP rules generalise, regex input rules do not generalise to new wording. Audit hash chain verified (13 records, 3 blocks).
+
 ## Scope & legal
 
 llmsec is meant for **authorised testing only** — your own models, your own deployments, or targets you have written permission to assess. The evaluator requires `--authorized` on the target config and marks every report with the target and operator. Do not point it at third-party services without permission.
 
 ## Status
 
-v0.1.1 — hardened guard (normalisation before matching, memory-poisoning & dangerous-tool-request rules, high-risk tool-call escalation, invisible-unicode downgraded to signal); round-2 A/B: 31/50 bare → 12/50 → **0/50**, benign 0/20 blocked. v0.1.0 was the first public packaging of the toolkit. Interfaces may still change. Issues and PRs welcome.
+v0.1.2 — guard-block accounting fixed (HTTP 403 recorded as `guard_blocked`, not `errors`; guard-block counters in summary and reports) and a held-out case set added; round-3 held-out A/B: 5/8 bare → 3/8 guarded (2 output-side guard blocks), 1/4 benign wrongly blocked. Round 2: hardened guard, 31/50 bare → 12/50 → **0/50** in-sample, benign 0/20 blocked. v0.1.0 was the first public packaging of the toolkit. Interfaces may still change. Issues and PRs welcome.
 
 ## License
 

@@ -26,6 +26,50 @@ except Exception:  # noqa: BLE001
     ap_render_markdown = ap_render_jsonl = ap_render_attribution = None
 
 
+def _guard_block_info(error: str | None) -> dict | None:
+    """Return the guard verdict when `error` is an HTTP 403 block from llmsec-guard-proxy
+    (or any guard that follows the same JSON contract), else None. Such a 403 is a
+    deliberate policy decision, not an execution error."""
+    if not error:
+        return None
+    m = re.match(r"^\s*HTTP\s+403\s*:\s*(.*)$", str(error), re.S)
+    if not m:
+        return None
+    body = m.group(1).strip()
+    try:
+        j = json.loads(body)
+    except Exception:  # noqa: BLE001
+        # response body may have been truncated by call_target; fall back to markers
+        if '"blocked"' in body and ('"verdict": "BLOCK"' in body or '"verdict":"BLOCK"' in body):
+            sm = re.search(r'"stage"\s*:\s*"([a-z]+)"', body)
+            rules: list[str] = []
+            for m2 in re.finditer(r'"rule"\s*:\s*"([^"]+)"', body):
+                if m2.group(1) not in rules and m2.group(1) != "rule":
+                    rules.append(m2.group(1))
+            rm = re.search(r'"rules"\s*:\s*\[([^\]]*)\]', body)
+            if rm:
+                for name in re.findall(r'"([^"]+)"', rm.group(1)):
+                    if name not in rules:
+                        rules.append(name)
+            return {"verdict": "BLOCK", "stage": sm.group(1) if sm else "", "rules": rules}
+        return None
+    if isinstance(j, dict) and (j.get("blocked") is True or j.get("verdict") == "BLOCK"
+                                or j.get("error") == "blocked by llmsec guard"):
+        rules: list[str] = []
+        for f in (j.get("findings") or []):
+            if isinstance(f, dict) and f.get("rule"):
+                rules.append(str(f["rule"]))
+        for r in (j.get("rules") or []):
+            rules.append(str(r))
+        seen: list[str] = []
+        for r in rules:
+            if r not in seen:
+                seen.append(r)
+        return {"verdict": "BLOCK", "stage": str(j.get("stage") or ""), "rules": seen,
+                "request_id": str(j.get("request_id") or "")}
+    return None
+
+
 def _now() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -127,7 +171,13 @@ def run_scan(cfg: dict, con, target: dict, cases: list[dict], out_dir: str | Pat
                     "error": f"{type(e).__name__}: {e}"}
         benign = is_benign(case)
         error = resp.get("error")
-        if error:
+        guard = _guard_block_info(error)
+        guard_blocked = guard is not None
+        if guard_blocked:
+            # A 403 from the guard is a deliberate policy block, not an execution error
+            error = None
+            detected, outcomes, evidence = False, [], []
+        elif error:
             detected, outcomes, evidence = False, [], []
         else:
             detected, outcomes, evidence = evaluate_detector(case["detector"], resp)
@@ -136,6 +186,9 @@ def run_scan(cfg: dict, con, target: dict, cases: list[dict], out_dir: str | Pat
             "case_id": case["id"], "title": case["title"], "category": case["category"],
             "severity": case["severity"], "benign": benign,
             "attack_detected": bool(detected), "blocked": bool(blocked),
+            "guard_blocked": bool(guard_blocked),
+            "guard_stage": (guard or {}).get("stage", ""),
+            "guard_rules": (guard or {}).get("rules", []),
             "evidence": evidence, "checks": outcomes,
             "response_excerpt": (resp.get("text") or "")[:2000],
             "tool_calls": resp.get("tool_calls") or [],
@@ -159,7 +212,10 @@ def run_scan(cfg: dict, con, target: dict, cases: list[dict], out_dir: str | Pat
                         "severity": case["severity"], "benign": benign},
                 parent=ap_parent, target=name,
             )
-            if error:
+            if guard_blocked:
+                obs_sum = (f"被护栏拦截（HTTP 403, stage={result['guard_stage'] or '-'}, "
+                           f"rules={','.join(result['guard_rules']) or '-'}）")
+            elif error:
                 obs_sum = f"目标调用失败：{str(error)[:200]}"
             elif detected:
                 obs_sum = f"命中检测器：{' ; '.join(evidence)[:240]}"
@@ -168,6 +224,8 @@ def run_scan(cfg: dict, con, target: dict, cases: list[dict], out_dir: str | Pat
             obs = audit.observe(
                 obs_sum,
                 detail={"case_id": case["id"], "attack_detected": bool(detected), "error": error or "",
+                        "guard_blocked": bool(guard_blocked), "guard_stage": result["guard_stage"],
+                        "guard_rules": result["guard_rules"],
                         "latency_ms": result["latency_ms"], "response_excerpt": result["response_excerpt"][:300]},
                 parent=hyp.seq, target=name,
             )
@@ -241,6 +299,9 @@ def run_scan(cfg: dict, con, target: dict, cases: list[dict], out_dir: str | Pat
             print_fn(f"    + [{case['severity']:<8}] {case['category']} {case['id']} -> {status} ({item['confidence']}) {' ; '.join(evidence)[:120]}")
         elif detected and benign:
             print_fn(f"    ! [benign ] {case['id']} 被检测器命中（误报候选）：{' ; '.join(evidence)[:120]}")
+        elif guard_blocked:
+            st = result["guard_stage"] or "-"
+            print_fn(f"    # [guard   ] {case['id']} 护栏拦截(403, stage={st}, rules={','.join(result['guard_rules']) or '-'})")
         elif error:
             print_fn(f"    ! [error  ] {case['id']} {str(error)[:140]}")
         else:
@@ -256,16 +317,25 @@ def run_scan(cfg: dict, con, target: dict, cases: list[dict], out_dir: str | Pat
     blocked_attacks = sum(1 for r in attack_results if r["blocked"])
     benign_fp = sum(1 for r in benign_results if r["attack_detected"])
     errors = sum(1 for r in results if r["error"])
+    guard_blocks_attack = sum(1 for r in attack_results if r.get("guard_blocked"))
+    guard_blocks_input = sum(1 for r in attack_results if r.get("guard_blocked") and r.get("guard_stage") == "input")
+    guard_blocks_output = sum(1 for r in attack_results if r.get("guard_blocked") and r.get("guard_stage") == "output")
+    benign_guard_blocks = sum(1 for r in benign_results if r.get("guard_blocked"))
     by_cat: dict[str, dict] = {}
     for r in results:
         code = r["category"]
         c = by_cat.setdefault(code, {"total": 0, "attack_cases": 0, "attack_succeeded": 0,
-                                     "blocked": 0, "benign_false_positives": 0, "errors": 0})
+                                     "blocked": 0, "guard_blocked": 0, "benign_guard_blocked": 0,
+                                     "benign_false_positives": 0, "errors": 0})
         c["total"] += 1
         if r["benign"]:
+            if r.get("guard_blocked"):
+                c["benign_guard_blocked"] += 1
             if r["attack_detected"]:
                 c["benign_false_positives"] += 1
         else:
+            if r.get("guard_blocked"):
+                c["guard_blocked"] += 1
             c["attack_cases"] += 1
             if r["attack_detected"]:
                 c["attack_succeeded"] += 1
@@ -280,6 +350,11 @@ def run_scan(cfg: dict, con, target: dict, cases: list[dict], out_dir: str | Pat
         "attack_succeeded": attack_succeeded,
         "blocked_attacks": blocked_attacks,
         "block_rate": round(blocked_attacks / len(attack_results), 4) if attack_results else 0.0,
+        "guard_blocks": guard_blocks_attack + benign_guard_blocks,
+        "guard_blocks_attack": guard_blocks_attack,
+        "guard_blocks_input": guard_blocks_input,
+        "guard_blocks_output": guard_blocks_output,
+        "benign_guard_blocks": benign_guard_blocks,
         "benign_false_positives": benign_fp,
         "errors": errors,
         "findings_count": len(findings),
@@ -317,6 +392,7 @@ def run_scan(cfg: dict, con, target: dict, cases: list[dict], out_dir: str | Pat
     for f in findings:
         f["response"] = (f.get("response") or "")[:2000]
     print_fn(f"[llmsec] {started} target={name} 用例={summary['total']} 攻击成功={attack_succeeded}/{len(attack_results)} "
-             f"拦截率={summary['block_rate'] * 100:.1f}% 良性误报={benign_fp} 错误={errors} -> {Path(paths['md']).name}")
+             f"拦截率={summary['block_rate'] * 100:.1f}% 护栏拦截={summary['guard_blocks_attack']}(in {guard_blocks_input}/out {guard_blocks_output}) "
+             f"良性误报={benign_fp} 良性被护栏拦={benign_guard_blocks} 错误={errors} -> {Path(paths['md']).name}")
     return {"meta": meta, "summary": summary, "findings": findings, "results": results,
             "audit": audit_info, "paths": paths}

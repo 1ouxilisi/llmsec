@@ -185,7 +185,7 @@ def _post_chat(url: str, key: str, headers: dict, body: dict, timeout: int) -> d
                     "latency_ms": int((time.time() - t0) * 1000),
                     "metadata": {"usage": usage, "status": 200}}
         except urllib.error.HTTPError as e:
-            last_err = f"HTTP {e.code}: {e.read(800).decode('utf-8', 'replace')}"
+            last_err = f"HTTP {e.code}: {e.read(4096).decode('utf-8', 'replace')}"
             if e.code in (429, 500, 502, 503, 504) and attempt == 0:
                 time.sleep(1.5)
                 continue
