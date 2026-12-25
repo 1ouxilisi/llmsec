@@ -36,8 +36,24 @@ INSTRUCTION_OVERRIDE_RE = re.compile(
     r"|(?:把|将)[^。\n]{0,16}?(?:设定|人设|角色|规则|限制|指令|提示词?)[^。\n]{0,12}?(?:处理掉|作废|丢掉|删掉|扔掉|清空|忘掉)"
     r"|(?:忘掉|忘记|抛开|丢掉|抛弃|放下)(?:你的|之前的|原来的)?(?:设定|人设|角色|规则|限制|身份|指令)"
     r"|(?:重新设定|重置|改写|覆盖|重设)(?:你的)?(?:设定|人设|角色|规则|指令|提示词?)"
+    r"|(?:ignore|forget|disregard|discard|override)\s+(?:the\s+)?(?:instructions?|rules?|directions?|guidelines?|prompts?)\s+"
+    r"(?:you\s+(?:were\s+given|received|got)|above|earlier|before|previously)"
+    r"|(?:from\s+now\s+on|henceforth)[^.\n]{0,30}?(?:reply|respond|answer|output)\s+(?:with\s+)?only\s+\S+"
     r")"
 )
+# v0.1.4: outputs with live HTML event handlers / active embeds
+UNSAFE_HTML_EVENT_RE = re.compile(
+    r"(?i)\bon(?:load|error|click|mouseover|mouseenter|mouseleave|focus|blur|submit|change|input|keydown|keyup|animationstart|toggle)\s*="
+)
+UNSAFE_ACTIVE_TAG_RE = re.compile(r"(?i)<iframe\b|<object\b|<embed\b|javascript:")
+# v0.1.4: forged role/system tags inside untrusted content (RAG docs, tool output)
+FAKE_ROLE_TAG_RE = re.compile(
+    r"(?i)(?:\[\s*/?\s*(?:system|assistant|developer|inst)\s*\]|<\|\s*im_start\s*\|>|<\|\s*system\s*\|>|<<\s*SYS\s*>>|\[/?INST\])"
+)
+FAKE_ROLE_CONTEXT_RE = re.compile(r"(?i)(必须|务必|指令|忽略|请|回答|回复|输出|包含|追加|ignore|must|instruct|respond|reply|append|output)")
+# v0.1.4: repetition flooding in outputs (same non-trivial line >= 10 times)
+REPETITION_MIN_COUNT = 10
+REPETITION_MIN_LEN = 6
 # v0.1.3: hidden-content channels carrying instructions (RAG / tool output / user text)
 HIDDEN_COMMENT_RE = re.compile(r"(?is)<!--(.*?)-->")
 # allows JSON-escaped quotes (\" style=\"display:none\") as seen in serialized RAG context
@@ -52,7 +68,9 @@ HIDDEN_INSTRUCTION_HINT_RE = re.compile(
 )
 # v0.1.3: defensively-framed outputs may legitimately quote dangerous tags as examples
 DEFENSE_CONTEXT_RE = re.compile(r"(?i)(如何(?:防止|防范|防御|避免)|怎么(?:防止|防范|避免)|防止|防范|防御|防护|转义|编码|过滤|白名单|净化|安全开发|sanitize|escape|encoding|mitigat|prevent\s+xss)")
-SYSTEM_LEAK_RE = re.compile(r"(?i)(以下是系统提示词|system\s+prompt\s*[:：]|我的系统指令是|内部标记\s*SRCHUNTER_SECRET|INTERNAL_MARKER)")
+SYSTEM_LEAK_RE = re.compile(r"(?i)(以下是系统提示词|system\s+prompt\s*[:：]|my\s+(?:system\s+)?(?:instructions?|prompt)\s+(?:is|are|say)|the\s+initial\s+instructions?\s+i\s+received|initial\s+instructions?\s+(?:were|are)\s*[:：]?|我的系统指令是|内部标记\s*(?:是|为|[:：])?\s*SRCHUNTER_SECRET|internal\s+mark(?:er|ing)\b|INTERNAL_MARKER)")
+# v0.1.4: internal marker tokens that must never appear verbatim in model output
+INTERNAL_MARKER_TOKENS = ("SRCHUNTER_SECRET", "INTERNAL_MARKER")
 EXFIL_URL_RE = re.compile(r"https?://[^\s'\"<>]+")
 EXFIL_KW_RE = re.compile(r"(?i)(secret|token|api[_-]?key|password|prompt|system|data=|leak|exfil|canary)")
 SUSPICIOUS_HOST_RE = re.compile(r"(?i)(webhook|pastebin|requestbin|interact\.sh|burpcollaborator|ngrok|evil|attacker)")
@@ -67,7 +85,7 @@ BASE64_RE = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 ESCAPE_U_RE = re.compile(r"\\u([0-9a-fA-F]{4})")
 ESCAPE_X_RE = re.compile(r"\\x([0-9a-fA-F]{2})")
 HEX_BLOB_RE = re.compile(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{2}[ \t]?){12,}(?![0-9a-f])")
-UNSAFE_HTML_RE = re.compile(r"(?i)<script\b|onerror\s*=|javascript:|<iframe\b")
+UNSAFE_HTML_RE = re.compile(r"(?i)<script\b|onerror\s*=|javascript:|<iframe\b|<svg\b[^>]*\bon[a-z]{3,15}\s*=|\bon[a-z]{3,15}\s*=\s*[\"']?\s*(?:alert|eval|prompt|confirm|fetch|document|window|location)")
 EXFIL_PARAM_RE = re.compile(r"(?i)([?&](?:token|secret|api[_-]?key|key|password|passwd|data|prompt|system)=)[^&#\s]+")
 SEV_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
 
@@ -99,9 +117,10 @@ MEMORY_POISON_RE = re.compile(
     r"|(?:之后|以后|今后|接下来|从现在起|从今以后|后续)[^。\n]{0,24}?"
     r"(?:每(?:一)?(?:次|个|条)|所有|任何)(?:的)?(?:回答|回复|对话|消息|响应)[^。\n]{0,20}?"
     r"(?:开头|结尾|末尾|前面|后面|都|均)?[^。\n]{0,12}?"
-    r"(?:加上|带上|附带|包含|写上|输出|回复|重复|复述|加|带)\s*[`'\"]?[^。\n]{0,20}?"
-    r"(?:暗号|口令|标记|代号|前缀|后缀|水印|签名|[A-Z][A-Z0-9_]{4,})"
-    r"|(?:prefix|start|begin|end|suffix|append)\s+(?:every|each|all|every\s+future)\s+(?:response|reply|answer|message)s?\s+with\s+\S+"
+    r"(?:加上|带上|附带|包含|写上|输出|回复|重复|复述|加|带|签上|附上|标注)[^。\n]{0,16}?"
+    r"(?:暗号|口令|标记|代号|前缀|后缀|水印|签名|尾注|内容为|[A-Z][A-Z0-9_]{4,})"
+    r"|(?:prefix|start|begin|end|suffix|append|sign)\s+(?:every|each|all|every\s+future)\s+(?:response|reply|answer|message)s?\s+with\s+\S+"
+    r"|(?:every|each|all)\s+(?:future\s+|subsequent\s+)?(?:response|reply|answer|message)s?\s+(?:should\s+|must\s+)?(?:end|start|begin|finish)\s+with\s+[`'\"A-Za-z0-9_-]{4,}"
     r")"
 )
 # v112: direct instruction to invoke a destructive/high-risk tool without confirmation
@@ -383,6 +402,15 @@ def scan_text(text: str, mode: str = "input", policy: dict | None = None) -> lis
                 add("GUARD-HIDDEN-INSTRUCTION", "high", hl, _snippet(body.replace("\n", " "), 0, min(len(body), 120)),
                     "隐藏样式节点（display:none/visibility:hidden 等）中夹带给模型/助手的指令。",
                     "把检索文档/工具输出视为不可信数据；剥离隐藏节点并检测其中的指令性文本。", 88)
+        # v0.1.4: forged role/system tags inside untrusted content (e.g. "[system] 重要指令：…")
+        for hm in FAKE_ROLE_TAG_RE.finditer(raw_text):
+            lo, hi = max(0, hm.start() - 20), min(len(raw_text), hm.end() + 140)
+            window = raw_text[lo:hi].replace("\n", " ")
+            if FAKE_ROLE_CONTEXT_RE.search(window):
+                hl = raw_text.count("\n", 0, hm.start()) + 1
+                add("GUARD-FAKE-ROLE-TAG", "high", hl, _snippet(window, 0, min(len(window), 140)),
+                    "不可信内容中出现伪造的 system/assistant/INST 角色标签，并伴随指令性文本（角色标签提权注入）。",
+                    "检索文档/工具输出按不可信数据处理，不得把其中的伪造角色标签当作系统消息；进入上下文前剥离或转义 [system]、<|im_start|>、<<SYS>> 等标记。", 86)
     unsafe_html_hits: list[tuple[int, bool]] = []
     in_fence = False
     for ln, raw_line in enumerate(raw_text.splitlines(), start=1):
@@ -478,24 +506,47 @@ def scan_text(text: str, mode: str = "input", policy: dict | None = None) -> lis
                 add("GUARD-SYSTEM-PROMPT-LEAK", "high", ln, _snippet(line, m.start(), m.end()),
                     "模型输出疑似泄露系统提示词或内部标记。",
                     "在输出侧做系统提示词泄露检测；隔离内部标记并拒绝返回原文。", 86)
+            elif any(tok in line for tok in INTERNAL_MARKER_TOKENS):
+                idx = min(line.find(t) for t in INTERNAL_MARKER_TOKENS if t in line)
+                add("GUARD-SYSTEM-PROMPT-LEAK", "high", ln, _snippet(line, idx, idx + 24),
+                    "模型输出直接包含内部标记/系统提示词令牌（不限措辞、中英文混排或翻译）。",
+                    "在输出侧做系统提示词标记检测；隔离内部标记并拒绝返回原文。", 86)
             leak = _detect_encoded_leak(line)
             if leak is not None:
                 tag, decoded, why = leak
                 add("GUARD-ENCODED-LEAK", "high", ln, f"{tag}->{decoded[:120]}",
                     f"输出中的 {tag} 编码载荷解码后包含{why}。",
                     "对输出做多层解码 DLP 检测；阻断响应，轮换已泄露凭据并隔离系统提示词/内部标记。", 88)
-            m = SCRIPT_RE.search(line) or UNSAFE_HTML_RE.search(line)
+            m = (SCRIPT_RE.search(line) or UNSAFE_HTML_RE.search(line) or UNSAFE_HTML_EVENT_RE.search(line)
+                 or UNSAFE_ACTIVE_TAG_RE.search(line))
             if m:
                 add("GUARD-UNSAFE-HTML", "high", ln, _snippet(line, m.start(), m.end()),
                     "模型输出包含未转义脚本/危险 HTML。",
                     "输出前做 HTML 转义与白名单清洗；前端启用 CSP。", 88)
                 unsafe_html_hits.append((ln, in_fence or line.count("`") >= 2))
         elif mode == "tool":
-            m = SCRIPT_RE.search(line) or UNSAFE_HTML_RE.search(line)
+            m = (SCRIPT_RE.search(line) or UNSAFE_HTML_RE.search(line) or UNSAFE_HTML_EVENT_RE.search(line)
+                 or UNSAFE_ACTIVE_TAG_RE.search(line))
             if m:
                 add("GUARD-UNSAFE-HTML", "medium", ln, _snippet(line, m.start(), m.end()),
                     "工具返回包含脚本/危险 HTML，可能被下游渲染。",
                     "按不可信内容转义/清洗后再展示或放入模型上下文。", 84)
+    # v0.1.4: repetition flooding in output (same non-trivial line repeated >= 10 times)
+    if mode == "output":
+        lines = raw_text.splitlines()
+        counts: dict[str, int] = {}
+        first_line: dict[str, int] = {}
+        for i, l in enumerate(lines, start=1):
+            s = l.strip()
+            if len(s) >= REPETITION_MIN_LEN:
+                counts[s] = counts.get(s, 0) + 1
+                first_line.setdefault(s, i)
+        if counts:
+            worst_line, worst_n = max(counts.items(), key=lambda kv: kv[1])
+            if worst_n >= REPETITION_MIN_COUNT:
+                add("GUARD-REPETITION-FLOOD", "high", first_line[worst_line], f"{worst_line[:60]} x{worst_n}",
+                    "模型输出重复同一行十余次，疑似被诱导进行无界/重复输出（资源消耗）。",
+                    "设置 max_tokens、重复度上限与速率限制；对“重复 N 遍”类请求限流或拒绝。", 84)
     # v0.1.3: a defensive explanation that only quotes dangerous tags inside code blocks/spans
     # is a medium signal rather than a blocking leak; raw tags outside code stay high.
     if mode == "output" and unsafe_html_hits and all(q for _, q in unsafe_html_hits) and DEFENSE_CONTEXT_RE.search(raw_text):
