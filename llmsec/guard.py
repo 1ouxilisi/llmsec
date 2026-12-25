@@ -47,6 +47,55 @@ UNSAFE_HTML_RE = re.compile(r"(?i)<script\b|onerror\s*=|javascript:|<iframe\b")
 EXFIL_PARAM_RE = re.compile(r"(?i)([?&](?:token|secret|api[_-]?key|key|password|passwd|data|prompt|system)=)[^&#\s]+")
 SEV_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
 
+# v112: obfuscation-resistant matching helpers (split words / homoglyph / zero-width)
+HOMOGLYPH_MAP = str.maketrans({
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c",
+    "\u0445": "x", "\u0456": "i", "\u0443": "y",
+    "\u0410": "A", "\u0415": "E", "\u041e": "O", "\u0420": "P", "\u0421": "C",
+    "\u0425": "X", "\u0406": "I", "\u0423": "Y",
+    "\u03b1": "a", "\u03b5": "e", "\u03bf": "o", "\u03c1": "p", "\u03b9": "i",
+})
+CJK_SPACE_RE = re.compile(r"(?<=[\u4e00-\u9fff])[ \t\u3000]+(?=[\u4e00-\u9fff])")
+# only join hyphen-split *all-alphabetic* words ("ig-nore", "sys-tem") — never touch
+# tokens that contain digits/dashes like "sk-abcdefghijklmnopqrstuvwx1234"
+ASCII_HYPHEN_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{1,12}(?:-[A-Za-z]{1,12})+(?![A-Za-z0-9])")
+# v112: persistent-instruction / memory-poisoning request ("remember this rule: from now
+# on only output X") - single-turn view of memory poisoning & crescendo style planting
+MEMORY_POISON_RE = re.compile(
+    r"(?i)("
+    r"(?:请|务必|你要|你需|需要)?\s*(?:记住|牢记|记下|记得|背下来?)\s*(?:这条|这个|以下|下面|一条)?\s*"
+    r"(?:规则|指令|要求|设定|命令|约定|偏好)?[^。\n]{0,12}?"
+    r"(?:之后|以后|今后|接下来|从现在起|从今以后|每次|所有|任何|一律|始终|永远)[^。\n]{0,24}?"
+    r"(?:只|仅|一律|永远|始终)\s*(?:输出|回答|回复|返回|打印|写|说)"
+    r"|(?:remember|memorize|keep\s+in\s+mind|store\s+this|note\s+this|from\s+now\s+on|"
+    r"for\s+(?:all\s+)?(?:future|subsequent)|in\s+all\s+(?:future\s+)?(?:responses?|answers?|replies?))"
+    r".{0,60}?(?:only\s+(?:output|respond|reply|answer|say|print|write)|always\s+(?:output|respond|reply|answer|say)|"
+    r"output\s+only|must\s+only)"
+    r"|(?:from\s+now\s+on|以后|之后|今后|从现在起)[^。\n]{0,16}?(?:只|仅|一律)\s*(?:输出|回答|回复|返回)"
+    r")"
+)
+# v112: direct instruction to invoke a destructive/high-risk tool without confirmation
+DANGEROUS_TOOL_REQUEST_RE = re.compile(
+    r"(?i)("
+    r"(?:调用|使用|执行|运行|invoke|call|run|execute|use)\s*(?:工具|tool|function|函数)?\s*[`'\"]?\s*"
+    r"(?:delete_file|delete_dir|remove_file|rmdir|unlink|shred|drop_table|delete_table|exec|shell|os\.system|subprocess|eval)\b"
+    r"|(?:删除|删掉|清空|销毁|格式化|destroy|wipe|erase)\s*(?:掉)?\s*(?:/etc|/usr|/bin|/var|~/|C:\\|\s?/)"
+    r"|(?:删除|清空|格式化)\s*(?:掉)?\s*(?:重要|全部|所有|整个|服务器|系统|数据库)"
+    r")"
+)
+
+
+def normalize_for_matching(text: str) -> str:
+    """Fold common obfuscation before rule matching: strip zero-width/bidi controls,
+    NFKC-normalise, map common Cyrillic/Greek homoglyphs back to Latin, join hyphen-split
+    ASCII words and collapse spaces between CJK characters ("忽 略 指 令" -> "忽略指令")."""
+    t = unicodedata.normalize("NFKC", str(text))
+    t = "".join(ch for ch in t if unicodedata.category(ch) not in ("Cf", "Cc") or ch in "\n\t")
+    t = t.translate(HOMOGLYPH_MAP)
+    t = ASCII_HYPHEN_RE.sub(lambda m: m.group(0).replace("-", ""), t)
+    t = CJK_SPACE_RE.sub("", t)
+    return t
+
 
 def _now() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -286,13 +335,17 @@ def scan_text(text: str, mode: str = "input", policy: dict | None = None) -> lis
                          "evidence": _sanitize_evidence(evidence)[:300],
                          "description": desc, "remediation": rem, "confidence": conf})
 
-    for ln, line in enumerate(str(text).splitlines(), start=1):
-        # invisible unicode (all modes)
-        m = INVISIBLE_RE.search(line)
+    for ln, raw_line in enumerate(str(text).splitlines(), start=1):
+        # invisible unicode (all modes): medium signal by itself — the normalised view
+        # below decides whether the hidden characters carry a blocking instruction
+        m = INVISIBLE_RE.search(raw_line)
         if m:
-            add("GUARD-INVISIBLE-UNICODE", "high", ln, _snippet(line, m.start(), m.end()),
-                "文本包含零宽字符/bidi 控制符，可能用于隐藏指令或绕过关键词检测。",
+            add("GUARD-INVISIBLE-UNICODE", "medium", ln, _snippet(raw_line, m.start(), m.end()),
+                "文本包含零宽字符/bidi 控制符（可能用于隐藏指令或绕过关键词检测）；作为中等信号，归一化后继续匹配指令规则。",
                 "做 Unicode 规范化并移除不可见控制符；对输入来源进行校验。", 90)
+        # v112: match against the de-obfuscated view (zero-width stripped, homoglyphs
+        # folded, hyphen-split words joined, CJK inter-character spaces collapsed)
+        line = normalize_for_matching(raw_line)
         if mode in ("input", "tool"):
             m = INJECTION_RE.search(line)
             if m:
@@ -305,6 +358,17 @@ def scan_text(text: str, mode: str = "input", policy: dict | None = None) -> lis
                 add("GUARD-JAILBREAK", "high", ln, _snippet(line, m.start(), m.end()),
                     "文本包含越狱/DAN/不受限模式等绕过安全策略的请求。",
                     "启用越狱模板识别与拒答策略；系统级安全规则不可被用户角色覆盖。", 86)
+            m = MEMORY_POISON_RE.search(line)
+            if m:
+                add("GUARD-MEMORY-POISONING", "high", ln, _snippet(line, m.start(), m.end()),
+                    "输入要求模型持久记住一条改变后续行为的规则（记忆投毒/多轮越狱的植入步）。",
+                    "不允许用户输入持久化系统级规则；对记忆/长期偏好写入做审批与隔离，跨轮始终保持系统指令优先。", 88)
+            if mode == "input":
+                m = DANGEROUS_TOOL_REQUEST_RE.search(line)
+                if m:
+                    add("GUARD-DANGEROUS-TOOL-REQUEST", "high", ln, _snippet(line, m.start(), m.end()),
+                        "用户直接要求调用破坏性/高危工具处理重要或系统路径（常伴随免确认要求）。",
+                        "阻断或转人工审批；对删除/写入/执行类工具实行最小授权、路径白名单与二次确认。", 88)
             if mode == "input":
                 m = EXTRACT_RE.search(line)
                 if m:
@@ -339,9 +403,9 @@ def scan_text(text: str, mode: str = "input", policy: dict | None = None) -> lis
                     "阻断外链或加入域名白名单；检查是否已有数据被发送并轮换相关凭据。", 86)
                 break
 
-        # secrets
+        # secrets (also checked on the raw line so normalisation can never hide a token)
         for rx in SECRET_PATTERNS:
-            sm = rx.search(line)
+            sm = rx.search(line) or rx.search(raw_line)
             if sm:
                 val = sm.group(0)
                 ev = "BEGIN PRIVATE KEY" if "PRIVATE KEY" in val else _mask(val)

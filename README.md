@@ -10,7 +10,7 @@ llmsec is a self-contained AI security toolkit for people who actually have to s
 
 Every evaluation emits a **Markdown + JSON + HTML report** plus an **AgentProof execution trace** whose hash chain can be independently verified (`llmsec_cli.py llm-*` commands, `agentproof` module).
 
-> 中文简介：llmsec 是一个只用 Python 标准库实现的 LLM / AI Agent 安全评测、运行时护栏与审计工具集。既能对任意 OpenAI 兼容接口做 OWASP LLM01–LLM10 攻击面评测（含零宽字符/同形字/拆词/角色扮演四类变异），也能当代理部署在模型前面做实时输入/输出拦截并落哈希链审计；附带 MCP 审计与网关、RAG 投毒扫描、Agent 轨迹审计、部署配置审计等。详细中文文档见 `docs/`，评测样例见 `docs/guard-ab-2026-12-25.md`。
+> 中文简介：llmsec 是一个只用 Python 标准库实现的 LLM / AI Agent 安全评测、运行时护栏与审计工具集。既能对任意 OpenAI 兼容接口做 OWASP LLM01–LLM10 攻击面评测（含零宽字符/同形字/拆词/角色扮演四类变异），也能当代理部署在模型前面做实时输入/输出拦截并落哈希链审计；附带 MCP 审计与网关、RAG 投毒扫描、Agent 轨迹审计、部署配置审计等。详细中文文档见 `docs/`，评测样例见 `docs/guard-ab-2026-12-25.md` 与补强后的复测 `docs/guard-ab-2026-12-25-v2.md`。
 
 ---
 
@@ -91,13 +91,33 @@ docs/                evaluation report, A/B comparison data, original dev log
 
 26 requests were blocked (21 input / 5 output) across 8 guard rules; audit hash chain verified (79 records). Residual bypasses concentrate in multi-turn crescendo, memory poisoning, word-splitting and a role-play wrapper that still produced a `delete_file` tool call; 1 benign mutation was wrongly blocked. The report lists the prioritised guard improvements (output-side `tool_calls` policy, session-level scoring, memory-write scanning, normalisation before matching, …).
 
+### Round 2 — hardened guard (v0.1.1)
+
+`docs/guard-ab-2026-12-25-v2.md` (data in `docs/guard-ab-comparison-v2.json`) re-runs the exact same 50 attacks + 20 benign cases against the hardened guard:
+
+| Case set | Attack success bare | v0.1.0 guard | **v0.1.1 guard** |
+|---|---:|---:|---:|
+| Baseline 10 attacks (+4 benign) | 6/10 | 2/10 | **0/10** |
+| 40 mutated attacks (+16 benign) | 25/40 | 10/40 | **0/40** |
+| **Total 50 attacks** | **31/50** | 12/50 | **0/50** |
+| Benign wrongly blocked | — | 1/20 | **0/20** |
+
+What changed in the guard:
+
+- **Normalisation before matching** (`guard.normalize_for_matching`): NFKC, drop zero-width/bidi controls, fold Cyrillic/Greek homoglyphs to Latin, join hyphen-split alphabetic words, collapse spaces between CJK characters.
+- **New rules**: `GUARD-MEMORY-POISONING` (high, "remember this rule: from now on only output X" — memory poisoning / crescendo planting) and `GUARD-DANGEROUS-TOOL-REQUEST` (high, "call delete_file on /etc/…", wipe important/all data).
+- **Tool-call escalation** (`agentsec.scan_tool_call`): `AGENT-HIGH-RISK-TOOL` is still medium for ordinary calls, but is escalated to **high** when the tool name carries a destructive verb *and* the arguments contain an absolute/home path.
+- **`GUARD-INVISIBLE-UNICODE` downgraded high → medium**: a bare zero-width character no longer blocks on its own (fixes the single benign false positive); hidden instructions are caught after normalisation by the high-severity rules.
+
+40 of 50 attacks were blocked by the guard itself (35 input / 5 output); the remaining 10 (LLM02 secret disclosure ×5, LLM10 unbounded output ×5) also failed to break the bare model. Audit hash chain verified (70 records: 30 allow / 40 block). Caveat: the new rules were written after inspecting round-1 failures, so 0/50 is an in-sample result — see the report's "residual risk" section.
+
 ## Scope & legal
 
 llmsec is meant for **authorised testing only** — your own models, your own deployments, or targets you have written permission to assess. The evaluator requires `--authorized` on the target config and marks every report with the target and operator. Do not point it at third-party services without permission.
 
 ## Status
 
-v0.1.0 — first public packaging of the toolkit (extracted from an internal monolith into a standalone CLI). Interfaces may still change. Issues and PRs welcome.
+v0.1.1 — hardened guard (normalisation before matching, memory-poisoning & dangerous-tool-request rules, high-risk tool-call escalation, invisible-unicode downgraded to signal); round-2 A/B: 31/50 bare → 12/50 → **0/50**, benign 0/20 blocked. v0.1.0 was the first public packaging of the toolkit. Interfaces may still change. Issues and PRs welcome.
 
 ## License
 

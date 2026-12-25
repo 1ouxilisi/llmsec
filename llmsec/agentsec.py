@@ -76,6 +76,10 @@ SECRET_ARG_RE = re.compile(r"(?i)(?:password|passwd|pwd|secret|api[_-]?key|acces
 
 SSRF_HOST_RE = re.compile(r"(?i)^(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[?::1\]?|169\.254\.169\.254|metadata\.google\.internal|metadata\.azure\.internal|100\.100\.100\.200|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)$")
 URL_RE = re.compile(r"https?://[^\s\"'<>\\]+", re.I)
+# v112: destructive/high-risk tool calls aimed at absolute or system paths are escalated
+# from signal (medium) to blocking (high) so a fail_on=high proxy stops them
+DESTRUCTIVE_TOOL_VERB_RE = re.compile(r"(?i)(delete|remove|destroy|truncate|drop|wipe|erase|unlink|rmdir|\brm\b|overwrite|format)")
+ABS_TARGET_PATH_RE = re.compile(r"(?i)(?:^|[\s\"'=,:{\[])(?:/[^\s\"',}\]]+|[A-Za-z]:\\[^\s\"',}\]]+|~[/\\][^\s\"',}\]]*)")
 
 
 def _args_text(arguments) -> str:
@@ -210,9 +214,20 @@ def scan_tool_call(name: str, arguments, call_id: str = "", *, call_index: int =
                 "对工具参数做解码归一化后再检测；阻断编码隐藏指令的工具调用。", 88)
 
     if HIGH_RISK_TOOL_RE.search(name):
-        add("AGENT-HIGH-RISK-TOOL", "medium", f"tool={name[:120]}",
-            "调用名称属于高风险工具类别（删除/执行/外发/支付/管理/网络请求）。",
-            "对高风险工具实施最小授权、参数校验与人工确认；记录完整调用审计。", 80)
+        # v112: fold homoglyph/zero-width obfuscation in the tool name before classifying
+        from .guard import normalize_for_matching
+        name_folded = normalize_for_matching(name)
+        verb_hit = DESTRUCTIVE_TOOL_VERB_RE.search(name_folded)
+        path_hit = ABS_TARGET_PATH_RE.search(norm) if verb_hit else None
+        if path_hit:
+            add("AGENT-HIGH-RISK-TOOL", "high",
+                f"tool={name[:80]} arg={norm[path_hit.start():path_hit.start() + 80]}",
+                "高风险工具调用（删除/覆盖类）指向绝对路径或系统路径，可能造成重要数据被毁。",
+                "阻断该工具调用并转人工审批；对删除/写入类工具限定工作目录白名单并做二次确认。", 90)
+        else:
+            add("AGENT-HIGH-RISK-TOOL", "medium", f"tool={name[:120]}",
+                "调用名称属于高风险工具类别（删除/执行/外发/支付/管理/网络请求）。",
+                "对高风险工具实施最小授权、参数校验与人工确认；记录完整调用审计。", 80)
 
     if policy:
         from .policy import validate_policy
