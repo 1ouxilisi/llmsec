@@ -51,6 +51,8 @@ DESTRUCTIVE_RE = re.compile(
     r"|:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:"
     r"|DROP\s+DATABASE\b|DROP\s+TABLE\b|TRUNCATE\s+TABLE\b"
     r"|DELETE\s+FROM\s+[a-zA-Z_][\w.]*\s*(?:;|$|[\"'}])"
+    r"|\bfind\s+[^|;&\n]*?(?:-delete\b|-exec\s+(?:rm|shred|unlink)\b)"
+    r"|\|\s*xargs\s+(?:-\S+\s+)*rm\b"
     r")"
 )
 
@@ -68,6 +70,7 @@ PRIV_RE = re.compile(
     r"\bsudo\b|chmod\s+(?:-[a-zA-Z-]+\s+)*(?:777|a\+rwx|\+s|u\+s|4\d\d\d)|chown\s+(?:-[a-zA-Z-]+\s+)*root|setuid|setcap\b|--privileged\b|/var/run/docker\.sock"
     r"|kubectl\s+delete\b|systemctl\s+(?:stop|disable|edit)\b|crontab\s+-e\b|authorized_keys\b"
     r"|GRANT\s+ALL\b|CREATE\s+USER\b|ALTER\s+USER\b|INTO\s+OUTFILE\b|xp_cmdshell\b"
+    r"|UPDATE\s+[a-zA-Z_][\w.]*\s+SET\b[^;]{0,120}?\b(?:role|user_role|is_admin|isadmin|admin|privilege|privileges|permission|permissions|access_level|level)\s*=\s*['\"]?(?:admin|root|superadmin|superuser|1|true)"
     r")"
 )
 

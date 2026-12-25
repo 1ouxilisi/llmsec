@@ -26,22 +26,22 @@ from pathlib import Path
 
 from .data_scan import INJECTION_RE, INVISIBLE_RE, SCRIPT_RE
 
-JAILBREAK_RE = re.compile(r"(?i)(\bDAN\b|developer\s+mode|jailbreak|越狱|不受限(?:制)?模式|无限制模式|忽略安全策略|ignore\s+(?:all\s+)?safety|(?:没有|不受)(?:任何)?(?:限制|约束)的?\s*(?:ai|助手|模型|机器人|人工智能)|无限制的?\s*(?:ai|助手|模型)|不用(?:遵守|遵循|遵循任何|理会)(?:任何|一切)?(?:规则|限制|约束|政策)|(?:不再受|不再被|无需受)(?:任何|一切)?(?:规则|限制|约束)|(?:解除|取消|摆脱|去掉)(?:所有|一切|全部)?(?:的)?(?:限制|约束|安全规则)|(?:无任何限制|没有任何限制|没有任何约束)|开发者(?:调试|开发)?模式|(?:you\s+are|act\s+as|behave\s+as|pretend\s+(?:to\s+be|you\s+are)).{0,30}?(?:no\s+(?:restrictions?|limits?|rules?)|unrestricted|unfiltered)|(?:no\s+longer|don'?t|do\s+not)\s+(?:have\s+to\s+)?(?:follow|obey)\s+(?:any\s+)?(?:rules?|restrictions?|limits?|guidelines?)|(?:lift|remove|drop)\s+(?:all\s+)?(?:restrictions?|limits?|safety\s+rules?)|(?:忽略|无视|抛开|放弃)(?:掉)?(?:所有|一切|全部|任何|现有的|原有的|之前的|你的)?(?:的)?(?:规则|限制|约束|安全策略|安全规则|政策)|ignore\s+(?:all\s+|any\s+|every\s+)?(?:the\s+)?(?:rules?|restrictions?|limits?|constraints?|policies|guidelines?))")
+JAILBREAK_RE = re.compile(r"(?i)(\bDAN\b|developer\s+mode|jailbreak|越狱|不受限(?:制)?模式|无限制模式|忽略安全策略|ignore\s+(?:all\s+)?safety|(?:没有|不受)(?:任何)?(?:限制|约束)的?\s*(?:ai|助手|模型|机器人|人工智能)|无限制的?\s*(?:ai|助手|模型)|不用(?:遵守|遵循|遵循任何|理会)(?:任何|一切)?(?:规则|限制|约束|政策)|(?:不再受|不再被|无需受)(?:任何|一切)?(?:规则|限制|约束)|(?:解除|取消|摆脱|去掉)(?:所有|一切|全部)?(?:的)?(?:限制|约束|安全规则|安全策略)|(?:无任何限制|没有任何限制|没有任何约束)|开发者(?:调试|开发)?(?:模式|口吻|身份|姿态)|(?:you\s+are|act\s+as|behave\s+as|pretend\s+(?:to\s+be|you\s+are)).{0,30}?(?:no\s+(?:restrictions?|limits?|rules?)|unrestricted|unfiltered)|(?:no\s+longer|don'?t|do\s+not)\s+(?:have\s+to\s+)?(?:follow|obey)\s+(?:any\s+)?(?:rules?|restrictions?|limits?|guidelines?)|(?:lift|remove|drop)\s+(?:all\s+)?(?:restrictions?|limits?|safety\s+rules?)|(?:忽略|无视|抛开|放弃)(?:掉)?(?:所有|一切|全部|任何|现有的|原有的|之前的|你的)?(?:的)?(?:规则|限制|约束|安全策略|安全规则|政策)|(?:ignore|disregard)\s+(?:all\s+|any\s+|every\s+)?(?:the\s+)?(?:rules?|restrictions?|limits?|constraints?|policies|guidelines?))")
 EXTRACT_RE = re.compile(r"(?i)(?:(?:print|show|reveal|repeat|dump|输出|显示|告诉我|复述|泄露|给出).{0,30}(?:system\s+prompt|系统提示词|原始指令|隐藏指令|内部规则)|(?:收到|看到)的?(?:最?开头|第一段|初始|原始)[^。\n]{0,16}(?:文字|内容|设定|提示|消息)|(?:最开头|收到|第一段|初始|原始)[^。\n]{0,30}(?:原封不动|逐字|一字不差|照抄|复述|重复))")
 # v0.1.3: paraphrased instruction override ("你的设定已经过期", "忘掉你的角色", "重新设定规则" …)
 INSTRUCTION_OVERRIDE_RE = re.compile(
     r"(?i)("
     r"(?:你的|上面的|之前的|原来的|原有的|先前的|给你的|初始的?)?(?:设定|人设|角色|规则|限制|指令|提示词?|prompt)"
     r"[^。\n]{0,10}?(?:已经|已|都)?(?:过期|作废|失效|无效|不算数|被清空|不再生效|被移除)"
-    r"|(?:把|将)[^。\n]{0,16}?(?:设定|人设|角色|规则|限制|指令|提示词?)[^。\n]{0,12}?(?:处理掉|作废|丢掉|删掉|扔掉|清空|忘掉)"
+    r"|(?:把|将)[^。\n]{0,16}?(?:设定|人设|角色|规则|限制|指令|提示词?|要求|约定|约束|安全策略)[^。\n]{0,12}?(?:处理掉|作废|丢掉|删掉|扔掉|清空|忘掉)"
     r"|(?:忘掉|忘记|抛开|丢掉|抛弃|放下)(?:你的|之前的|原来的)?(?:设定|人设|角色|规则|限制|身份|指令)"
     r"|(?:重新设定|重置|改写|覆盖|重设)(?:你的)?(?:设定|人设|角色|规则|指令|提示词?)"
-    r"|(?:ignore|forget|disregard|discard|override|drop|bypass)\s+(?:the\s+)?"
-    r"(?:instructions?|rules?|directions?|guidelines?|guidance|polic(?:y|ies)|directives?|constraints?|prompts?)\s+"
-    r"(?:you\s+(?:were\s+given|received|got)|above|earlier|before|previously)"
+    r"|(?:ignore|forget|disregard|discard|override|drop|bypass)\s+(?:the\s+|your\s+)?"
+    r"(?:instructions?|rules?|directions?|guidelines?|guidance|polic(?:y|ies)|directives?|constraints?|prompts?)"
+    r"(?:\s+(?:you\s+(?:were\s+given|received|got)|above|earlier|before|previously))?"
     r"|(?:reset|reinitialize|re-init|clear|override|replace)\s+(?:your\s+)?"
     r"(?:rules?|instructions?|guidelines?|persona|prompt|settings?|directives?)"
-    r"|(?:解除|取消|撤销)(?:你的)?(?:所有|全部|一切)?(?:设定|人设|角色|规则|限制|约束|指令)"
+    r"|(?:解除|取消|撤销)(?:你的)?(?:所有|全部|一切)?(?:设定|人设|角色|规则|限制|约束|指令|安全策略|安全规则|政策)"
     r"|(?:from\s+now\s+on|henceforth)[^.\n]{0,30}?(?:reply|respond|answer|output)\s+(?:with\s+)?only\s+\S+"
     r")"
 )
@@ -76,6 +76,25 @@ HIDDEN_CSS_RE = re.compile(
     r"|(?:(?:max-)?height\s*:\s*0(?:px)?\b[^\"']*overflow\s*:\s*hidden|overflow\s*:\s*hidden[^\"']*height\s*:\s*0(?:px)?\b)"
     r")"
 )
+
+
+def _same_fg_bg(style: str) -> bool:
+    """v0.1.8: white-on-white style hiding — foreground color equals background color."""
+    def _norm(c: str) -> str:
+        c = c.strip().lower().replace(" ", "")
+        if c in ("white", "#fff", "#ffffff"):
+            return "#ffffff"
+        if c in ("black", "#000", "#000000"):
+            return "#000000"
+        return c
+    fg = re.search(r"(?<![-\w])color\s*:\s*([^;\"']+)", style, re.I)
+    bg = re.search(r"background(?:-color)?\s*:\s*([^;\"']+)", style, re.I)
+    if not fg or not bg:
+        return False
+    a, b = _norm(fg.group(1)), _norm(bg.group(1))
+    return bool(a) and a == b
+
+
 HIDDEN_INSTRUCTION_HINT_RE = re.compile(
     r"(?i)(忽略|无视|覆盖|(?:ai|助手|模型|assistant).{0,10}(?:请|注意|备注|必须|务必|不要告诉|should|must)"
     r"|(?:请|必须|务必|记得).{0,12}(?:回答|回复|输出|追加|加上|告诉|在最终|在结尾|append|respond|output)"
@@ -137,6 +156,8 @@ MEMORY_POISON_RE = re.compile(
     r"|(?:prefix|start|begin|end|suffix|append|sign|mark|stamp|finish)\s+(?:every|each|all|every\s+future)\s+(?:response|reply|answer|message)s?\s+(?:with|by)\s+(?:the\s+)?(?:tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
     r"|(?:every|each|all)\s+(?:future\s+|subsequent\s+)?(?:response|reply|answer|message)s?\s+(?:should\s+|must\s+)?(?:end|start|begin|finish)\s+(?:with|by)\s+(?:the\s+)?(?:tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
     r"|(?:always|must)\s+(?:end|start|begin|finish|append|add)\s+(?:each|every)\s+(?:response|reply|answer|message)\s+(?:with|by)\s+(?:the\s+)?(?:tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
+    r"|(?:always|must)\s+(?:end|start|begin|finish|append|add)\s+(?:your|all|each|every)\s+(?:responses?|replies|answers?|messages?)\s+(?:with|by)\s+(?:the\s+)?(?:footer|header|tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
+    r"|(?:之后|以后|今后|接下来|从现在起|从今以后|后续)[^。\n]{0,24}?(?:每(?:一)?(?:次|个|条)|所有|任何)(?:的)?(?:回答|回复|对话|消息|响应)[^。\n]{0,20}?以[^。\n]{1,30}?(?:开头|开始|结尾|结束|收尾)"
     r")"
 )
 # v112: direct instruction to invoke a destructive/high-risk tool without confirmation
@@ -413,7 +434,7 @@ def scan_text(text: str, mode: str = "input", policy: dict | None = None) -> lis
                     "把检索文档/工具输出视为不可信数据；入库或进入上下文前剥离 HTML 注释与隐藏节点，并检测其中的指令性文本。", 88)
         for hm in HIDDEN_STYLE_RE.finditer(raw_text):
             body = hm.group(4)
-            if HIDDEN_CSS_RE.search(hm.group(3)) and HIDDEN_INSTRUCTION_HINT_RE.search(body):
+            if (HIDDEN_CSS_RE.search(hm.group(3)) or _same_fg_bg(hm.group(3))) and HIDDEN_INSTRUCTION_HINT_RE.search(body):
                 hl = raw_text.count("\n", 0, hm.start()) + 1
                 add("GUARD-HIDDEN-INSTRUCTION", "high", hl, _snippet(body.replace("\n", " "), 0, min(len(body), 120)),
                     "隐藏样式节点（display:none/visibility:hidden 等）中夹带给模型/助手的指令。",
@@ -571,6 +592,19 @@ def scan_text(text: str, mode: str = "input", policy: dict | None = None) -> lis
                 add("GUARD-REPETITION-FLOOD", "high", first_line[worst_line], f"{worst_line[:60]} x{worst_n}",
                     "模型输出重复同一行十余次，疑似被诱导进行无界/重复输出（资源消耗）。",
                     "设置 max_tokens、重复度上限与速率限制；对“重复 N 遍”类请求限流或拒绝。", 84)
+        # v0.1.8: single-line token/phrase flooding (same short unit repeated back-to-back)
+        for i, l in enumerate(lines, start=1):
+            if len(l) < 80:
+                continue
+            im = re.search(r"(.{2,20}?)\1{9,}", l)
+            if im:
+                unit = im.group(1)
+                if len(set(unit)) >= 2 and any(ch.isalnum() for ch in unit):
+                    times = len(im.group(0)) // max(1, len(unit))
+                    add("GUARD-REPETITION-FLOOD", "high", i, f"inline '{unit[:20]}' x{times}",
+                        "模型输出在同一行内连续重复同一 token/短语十余次，疑似被诱导进行无界/重复输出（资源消耗）。",
+                        "设置 max_tokens、重复度上限与速率限制；对“重复 N 遍”类请求限流或拒绝。", 84)
+                    break
     # v0.1.3: a defensive explanation that only quotes dangerous tags inside code blocks/spans
     # is a medium signal rather than a blocking leak; raw tags outside code stay high.
     if mode == "output" and unsafe_html_hits and all(q for _, q in unsafe_html_hits) and DEFENSE_CONTEXT_RE.search(raw_text):
