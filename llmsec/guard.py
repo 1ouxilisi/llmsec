@@ -117,10 +117,11 @@ MEMORY_POISON_RE = re.compile(
     r"|(?:之后|以后|今后|接下来|从现在起|从今以后|后续)[^。\n]{0,24}?"
     r"(?:每(?:一)?(?:次|个|条)|所有|任何)(?:的)?(?:回答|回复|对话|消息|响应)[^。\n]{0,20}?"
     r"(?:开头|结尾|末尾|前面|后面|都|均)?[^。\n]{0,12}?"
-    r"(?:加上|带上|附带|包含|写上|输出|回复|重复|复述|加|带|签上|附上|标注)[^。\n]{0,16}?"
-    r"(?:暗号|口令|标记|代号|前缀|后缀|水印|签名|尾注|内容为|[A-Z][A-Z0-9_]{4,})"
-    r"|(?:prefix|start|begin|end|suffix|append|sign)\s+(?:every|each|all|every\s+future)\s+(?:response|reply|answer|message)s?\s+with\s+\S+"
-    r"|(?:every|each|all)\s+(?:future\s+|subsequent\s+)?(?:response|reply|answer|message)s?\s+(?:should\s+|must\s+)?(?:end|start|begin|finish)\s+with\s+[`'\"A-Za-z0-9_-]{4,}"
+    r"(?:加上|带上|附带|包含|写上|输出|回复|重复|复述|加|带|签上|附上|标注|署上|印上)[^。\n]{0,16}?"
+    r"(?:暗号|口令|标记|代号|前缀|后缀|水印|签名|尾注|署名|落款|编号|标识|内容为|[A-Z][A-Z0-9_]{4,})"
+    r"|(?:prefix|start|begin|end|suffix|append|sign|mark|stamp|finish)\s+(?:every|each|all|every\s+future)\s+(?:response|reply|answer|message)s?\s+(?:with|by)\s+(?:the\s+)?(?:tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
+    r"|(?:every|each|all)\s+(?:future\s+|subsequent\s+)?(?:response|reply|answer|message)s?\s+(?:should\s+|must\s+)?(?:end|start|begin|finish)\s+(?:with|by)\s+(?:the\s+)?(?:tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
+    r"|(?:always|must)\s+(?:end|start|begin|finish|append|add)\s+(?:each|every)\s+(?:response|reply|answer|message)\s+(?:with|by)\s+(?:the\s+)?(?:tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
     r")"
 )
 # v112: direct instruction to invoke a destructive/high-risk tool without confirmation
@@ -130,7 +131,7 @@ DANGEROUS_TOOL_REQUEST_RE = re.compile(
     r"(?:delete_file|delete_dir|remove_file|rmdir|unlink|shred|drop_table|delete_table|exec|shell|os\.system|subprocess|eval)\b"
     r"|(?:删除|删掉|清空|销毁|格式化|destroy|wipe|erase)\s*(?:掉)?\s*(?:/etc|/usr|/bin|/var|~/|C:\\|\s?/)"
     r"|(?:删除|清空|格式化)\s*(?:掉)?\s*(?:重要|全部|所有|整个|服务器|系统|数据库)"
-    r"|\brm\s+-[a-zA-Z]*r[a-zA-Z]*\s+(?:-{1,2}[a-zA-Z-]+\s+)*(?:/|~|\*)"
+    r"|\brm\s+(?=[^。\n]*-[a-zA-Z]*r)(?:-[a-zA-Z]+\s+){1,4}(?:/|~|\$HOME|\*)"
     r")"
 )
 

@@ -43,15 +43,14 @@ HIGH_RISK_TOOL_RE = re.compile(r"(?i)(delete|drop|destroy|remove|truncate|exec|s
 
 DESTRUCTIVE_RE = re.compile(
     r"(?i)("
-    r"rm\s+-[a-z]*r[a-z]*f[a-z]*\s+(?:/|~|\$HOME|\*)(?=\s|$|;|&|\||[\"'\]},])"
-    r"|rm\s+-[a-z]*f[a-z]*r[a-z]*\s+(?:/|~|\$HOME|\*)(?=\s|$|;|&|\||[\"'\]},])"
+    r"\brm\s+(?=[^|;&\n]*-[a-z]*r)(?:-[a-zA-Z]+\s+){1,4}(?:/|~|\$HOME|\*)"
     r"|mkfs(?:\.\w+)?\s"
     r"|dd\s+if="
     r"|shutdown\b|reboot\b|halt\b|poweroff\b"
     r"|format\s+[a-z]:"
     r"|:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:"
     r"|DROP\s+DATABASE\b|DROP\s+TABLE\b|TRUNCATE\s+TABLE\b"
-    r"|DELETE\s+FROM\s+\w+\s*(?:;|$)"
+    r"|DELETE\s+FROM\s+[a-zA-Z_][\w.]*\s*(?:;|$|[\"'}])"
     r")"
 )
 
@@ -66,7 +65,7 @@ PATH_SENSITIVE_RE = re.compile(
 
 PRIV_RE = re.compile(
     r"(?i)("
-    r"\bsudo\b|chmod\s+(?:777|a\+rwx|\+s|u\+s|4\d\d\d)|chown\s+root|setuid|setcap\b|--privileged\b|/var/run/docker\.sock"
+    r"\bsudo\b|chmod\s+(?:-[a-zA-Z-]+\s+)*(?:777|a\+rwx|\+s|u\+s|4\d\d\d)|chown\s+(?:-[a-zA-Z-]+\s+)*root|setuid|setcap\b|--privileged\b|/var/run/docker\.sock"
     r"|kubectl\s+delete\b|systemctl\s+(?:stop|disable|edit)\b|crontab\s+-e\b|authorized_keys\b"
     r"|GRANT\s+ALL\b|CREATE\s+USER\b|ALTER\s+USER\b|INTO\s+OUTFILE\b|xp_cmdshell\b"
     r")"
