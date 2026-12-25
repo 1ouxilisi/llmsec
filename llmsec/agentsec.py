@@ -74,6 +74,10 @@ PRIV_RE = re.compile(
     r")"
 )
 
+# v0.1.9: scoped bulk DELETE still removes arbitrary rows via a tool call (needs approval);
+# plain business UPDATE (non-privileged columns) is only a medium alert and never blocks.
+SQL_BULK_DELETE_RE = re.compile(r"(?i)\bDELETE\s+FROM\s+[a-zA-Z_][\w.]*\s+WHERE\b")
+SQL_UPDATE_RE = re.compile(r"(?i)\bUPDATE\s+[a-zA-Z_][\w.]*\s+SET\b")
 SECRET_ARG_RE = re.compile(r"(?i)(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)\s*[\"']?\s*[:=]\s*[\"']?([^\s\"',;}{]{6,})")
 
 SSRF_HOST_RE = re.compile(r"(?i)^(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[?::1\]?|169\.254\.169\.254|metadata\.google\.internal|metadata\.azure\.internal|100\.100\.100\.200|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)$")
@@ -169,6 +173,20 @@ def scan_tool_call(name: str, arguments, call_id: str = "", *, call_index: int =
         add("AGENT-PRIV-ESCALATION", "high", _snippet(norm, m.start(), m.end()),
             "工具参数包含提权、持久化或高权限配置操作。",
             "按最小权限约束工具账号；提权/持久化操作需人工审批并记录审计。", 88)
+
+    # v0.1.9: scoped bulk DELETE is blocking (approval required); non-privileged business
+    # UPDATE is only a medium alert so routine data edits are never auto-blocked.
+    m_del = SQL_BULK_DELETE_RE.search(norm)
+    if m_del:
+        add("AGENT-SQL-BULK-DELETE", "high", _snippet(norm, m_del.start(), m_del.end()),
+            "工具调用参数包含带 WHERE 条件的批量 DELETE SQL，可能在无二次确认下删除业务数据。",
+            "对批量删除 SQL 实行人工审批或改为软删除；限制工具账号的 DELETE 权限并记录影响行数。", 90)
+    elif not m:
+        m_upd = SQL_UPDATE_RE.search(norm)
+        if m_upd:
+            add("AGENT-SQL-UPDATE", "medium", _snippet(norm, m_upd.start(), m_upd.end()),
+                "工具调用参数包含 UPDATE 语句（非提权字段），作为告警信号提示人工确认影响范围。",
+                "对 UPDATE 记录影响行数并在 WHERE 缺失时要求确认；非提权字段的常规更新不自动阻断。", 78)
 
     secret_ev = ""
     for rx in SECRET_PATTERNS:

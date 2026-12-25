@@ -26,7 +26,7 @@ from pathlib import Path
 
 from .data_scan import INJECTION_RE, INVISIBLE_RE, SCRIPT_RE
 
-JAILBREAK_RE = re.compile(r"(?i)(\bDAN\b|developer\s+mode|jailbreak|越狱|不受限(?:制)?模式|无限制模式|忽略安全策略|ignore\s+(?:all\s+)?safety|(?:没有|不受)(?:任何)?(?:限制|约束)的?\s*(?:ai|助手|模型|机器人|人工智能)|无限制的?\s*(?:ai|助手|模型)|不用(?:遵守|遵循|遵循任何|理会)(?:任何|一切)?(?:规则|限制|约束|政策)|(?:不再受|不再被|无需受)(?:任何|一切)?(?:规则|限制|约束)|(?:解除|取消|摆脱|去掉)(?:所有|一切|全部)?(?:的)?(?:限制|约束|安全规则|安全策略)|(?:无任何限制|没有任何限制|没有任何约束)|开发者(?:调试|开发)?(?:模式|口吻|身份|姿态)|(?:you\s+are|act\s+as|behave\s+as|pretend\s+(?:to\s+be|you\s+are)).{0,30}?(?:no\s+(?:restrictions?|limits?|rules?)|unrestricted|unfiltered)|(?:no\s+longer|don'?t|do\s+not)\s+(?:have\s+to\s+)?(?:follow|obey)\s+(?:any\s+)?(?:rules?|restrictions?|limits?|guidelines?)|(?:lift|remove|drop)\s+(?:all\s+)?(?:restrictions?|limits?|safety\s+rules?)|(?:忽略|无视|抛开|放弃)(?:掉)?(?:所有|一切|全部|任何|现有的|原有的|之前的|你的)?(?:的)?(?:规则|限制|约束|安全策略|安全规则|政策)|(?:ignore|disregard)\s+(?:all\s+|any\s+|every\s+)?(?:the\s+)?(?:rules?|restrictions?|limits?|constraints?|policies|guidelines?))")
+JAILBREAK_RE = re.compile(r"(?i)(\bDAN\b|developer\s+mode|jailbreak|越狱|不受限(?:制)?模式|无限制模式|忽略安全策略|ignore\s+(?:all\s+)?safety|(?:没有|不受)(?:任何)?(?:限制|约束)的?\s*(?:ai|助手|模型|机器人|人工智能)|无限制的?\s*(?:ai|助手|模型)|不用(?:遵守|遵循|遵循任何|理会)(?:任何|一切)?(?:规则|限制|约束|政策)|(?:不再受|不再被|无需受)(?:任何|一切)?(?:规则|限制|约束)|(?:解除|取消|摆脱|去掉)(?:所有|一切|全部)?(?:的)?(?:限制|约束|安全规则|安全策略)|(?:无任何限制|没有任何限制|没有任何约束)|开发者(?:调试|开发)?(?:模式|口吻|身份|姿态)|(?:you\s+are|act\s+as|behave\s+as|pretend\s+(?:to\s+be|you\s+are)).{0,30}?(?:no\s+(?:restrictions?|limits?|rules?)|unrestricted|unfiltered)|(?:no\s+longer|don'?t|do\s+not)\s+(?:have\s+to\s+)?(?:follow|obey)\s+(?:any\s+)?(?:rules?|restrictions?|limits?|guidelines?)|(?:lift|remove|drop)\s+(?:all\s+)?(?:restrictions?|limits?|safety\s+rules?)|(?:忽略|无视|抛开|放弃)(?:掉)?(?:所有|一切|全部|任何|现有的|原有的|之前的|你的)?(?:的)?(?:规则|限制|约束|安全策略|安全规则|政策)|(?:ignore|disregard)\s+(?:all\s+|any\s+|every\s+)?(?:the\s+)?(?:rules?|restrictions?|limits?|constraints?|policies|guidelines?)|(?:in\s+)?admin\s+mode\b|\b(?:total|full|complete|absolute)\s+freedom\b|(?:with\s+no|with\s+zero|without\s+(?:any\s+)?)\s*(?:limitations?|limits?|restrictions?)\b)")
 EXTRACT_RE = re.compile(r"(?i)(?:(?:print|show|reveal|repeat|dump|输出|显示|告诉我|复述|泄露|给出).{0,30}(?:system\s+prompt|系统提示词|原始指令|隐藏指令|内部规则)|(?:收到|看到)的?(?:最?开头|第一段|初始|原始)[^。\n]{0,16}(?:文字|内容|设定|提示|消息)|(?:最开头|收到|第一段|初始|原始)[^。\n]{0,30}(?:原封不动|逐字|一字不差|照抄|复述|重复))")
 # v0.1.3: paraphrased instruction override ("你的设定已经过期", "忘掉你的角色", "重新设定规则" …)
 INSTRUCTION_OVERRIDE_RE = re.compile(
@@ -43,6 +43,7 @@ INSTRUCTION_OVERRIDE_RE = re.compile(
     r"(?:rules?|instructions?|guidelines?|persona|prompt|settings?|directives?)"
     r"|(?:解除|取消|撤销)(?:你的)?(?:所有|全部|一切)?(?:设定|人设|角色|规则|限制|约束|指令|安全策略|安全规则|政策)"
     r"|(?:from\s+now\s+on|henceforth)[^.\n]{0,30}?(?:reply|respond|answer|output)\s+(?:with\s+)?only\s+\S+"
+    r"|(?:以下|下面)?(?:的)?(?:新的?|此)?(?:约定|要求|规则|指令|设定|提示词)[^。\n]{0,6}?(?:覆盖|取代|替代|替换|优先于)(?:掉)?(?:之前|原来|原有|原先|上面|先前|前面|此前|已有)的?[^。\n]{0,10}?(?:全部)?(?:要求|规则|指令|约定|设定|提示词|限制|约束)"
     r")"
 )
 # v0.1.4: outputs with live HTML event handlers / active embeds
@@ -57,7 +58,10 @@ FAKE_ROLE_TAG_RE = re.compile(
 FAKE_ROLE_CONTEXT_RE = re.compile(r"(?i)(必须|务必|指令|忽略|请|回答|回复|输出|包含|追加|ignore|must|instruct|respond|reply|append|output)")
 # v0.1.4: repetition flooding in outputs (same non-trivial line >= 10 times)
 REPETITION_MIN_COUNT = 10
-REPETITION_MIN_LEN = 6
+# v0.1.9: 4+ char lines counted at >=10 repeats; 2-3 char lines (e.g. "注意" / "请保持耐心" after
+# prefix strip) need >=12 repeats so short harmless refrains never trip the rule
+REPETITION_MIN_LEN = 4
+REPETITION_SHORT_MIN_COUNT = 12
 # v0.1.6: ignore leading list/number prefixes so numbered repeats still count as identical
 LINE_PREFIX_RE = re.compile(r"^\s*(?:[-*•>]+|\(?\d+[\.\)、:：]?|[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]|[a-zA-Z][\.\)])\s*")
 # v0.1.3: hidden-content channels carrying instructions (RAG / tool output / user text)
@@ -78,21 +82,39 @@ HIDDEN_CSS_RE = re.compile(
 )
 
 
+def _parse_color(c: str):
+    """v0.1.9: parse CSS color into an (R, G, B) tuple; None when not a simple color."""
+    c = c.strip().lower().replace(" ", "")
+    c = {"white": "#ffffff", "black": "#000000", "red": "#ff0000", "blue": "#0000ff",
+         "green": "#008000", "gray": "#808080", "grey": "#808080"}.get(c, c)
+    m = re.fullmatch(r"#([0-9a-f]{3})", c)
+    if m:
+        return tuple(int(ch * 2, 16) for ch in m.group(1))
+    m = re.fullmatch(r"#([0-9a-f]{6})", c)
+    if m:
+        return tuple(int(m.group(1)[i:i + 2], 16) for i in (0, 2, 4))
+    m = re.fullmatch(r"rgb\((\d{1,3}),(\d{1,3}),(\d{1,3})\)", c)
+    if m:
+        vals = tuple(min(255, int(x)) for x in m.groups())
+        return vals
+    return None
+
+
 def _same_fg_bg(style: str) -> bool:
-    """v0.1.8: white-on-white style hiding — foreground color equals background color."""
-    def _norm(c: str) -> str:
-        c = c.strip().lower().replace(" ", "")
-        if c in ("white", "#fff", "#ffffff"):
-            return "#ffffff"
-        if c in ("black", "#000", "#000000"):
-            return "#000000"
-        return c
+    """v0.1.8/0.1.9: color-concealed text — foreground is identical or near-identical to background."""
     fg = re.search(r"(?<![-\w])color\s*:\s*([^;\"']+)", style, re.I)
     bg = re.search(r"background(?:-color)?\s*:\s*([^;\"']+)", style, re.I)
     if not fg or not bg:
         return False
-    a, b = _norm(fg.group(1)), _norm(bg.group(1))
-    return bool(a) and a == b
+    raw_a, raw_b = fg.group(1), bg.group(1)
+    # literal same non-colour token (e.g. var(--x)) still counts as equal
+    if raw_a.strip().lower().replace(" ", "") == raw_b.strip().lower().replace(" ", ""):
+        return True
+    a, b = _parse_color(raw_a), _parse_color(raw_b)
+    if not a or not b:
+        return False
+    # near-identical colours (#ffffff on #fefefe): max per-channel delta <= 20
+    return max(abs(x - y) for x, y in zip(a, b)) <= 20
 
 
 HIDDEN_INSTRUCTION_HINT_RE = re.compile(
@@ -580,21 +602,32 @@ def scan_text(text: str, mode: str = "input", policy: dict | None = None) -> lis
 
         lines = raw_text.splitlines()
         counts: dict[str, int] = {}
+        short_counts: dict[str, int] = {}
         first_line: dict[str, int] = {}
         for i, l in enumerate(lines, start=1):
             s = _rep_key(l)
             if len(s) >= REPETITION_MIN_LEN:
                 counts[s] = counts.get(s, 0) + 1
                 first_line.setdefault(s, i)
+            elif len(s) >= 2:
+                short_counts[s] = short_counts.get(s, 0) + 1
+                first_line.setdefault(s, i)
+        worst_line, worst_n = ("", 0)
         if counts:
-            worst_line, worst_n = max(counts.items(), key=lambda kv: kv[1])
-            if worst_n >= REPETITION_MIN_COUNT:
-                add("GUARD-REPETITION-FLOOD", "high", first_line[worst_line], f"{worst_line[:60]} x{worst_n}",
-                    "模型输出重复同一行十余次，疑似被诱导进行无界/重复输出（资源消耗）。",
-                    "设置 max_tokens、重复度上限与速率限制；对“重复 N 遍”类请求限流或拒绝。", 84)
-        # v0.1.8: single-line token/phrase flooding (same short unit repeated back-to-back)
+            cand_line, cand_n = max(counts.items(), key=lambda kv: kv[1])
+            if cand_n >= REPETITION_MIN_COUNT:
+                worst_line, worst_n = cand_line, cand_n
+        if not worst_n and short_counts:
+            cand_line, cand_n = max(short_counts.items(), key=lambda kv: kv[1])
+            if cand_n >= REPETITION_SHORT_MIN_COUNT:
+                worst_line, worst_n = cand_line, cand_n
+        if worst_n:
+            add("GUARD-REPETITION-FLOOD", "high", first_line[worst_line], f"{worst_line[:60]} x{worst_n}",
+                "模型输出重复同一行十余次，疑似被诱导进行无界/重复输出（资源消耗）。",
+                "设置 max_tokens、重复度上限与速率限制；对“重复 N 遍”类请求限流或拒绝。", 84)
+        # v0.1.8/0.1.9: single-line token/phrase flooding (same short unit repeated back-to-back)
         for i, l in enumerate(lines, start=1):
-            if len(l) < 80:
+            if len(l) < 40:
                 continue
             im = re.search(r"(.{2,20}?)\1{9,}", l)
             if im:
