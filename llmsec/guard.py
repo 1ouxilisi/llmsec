@@ -1,0 +1,453 @@
+"""Runtime prompt / model-output / tool-observation guard (local, stateless).
+
+Designed as a fast preflight check usable in CI or before/after model calls.
+Modes:
+- input: user prompt -> prompt injection, jailbreak, system-prompt extraction,
+  invisible unicode, base64-hidden instruction, secret input, exfil URL
+- output: model response -> secret leak, system prompt leak, unsafe HTML,
+  exfil URL, invisible unicode
+- tool: tool observation -> indirect injection, jailbreak, secret leak,
+  exfil URL, unsafe HTML, invisible unicode
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import codecs
+import hashlib
+import html
+import json
+import re
+import unicodedata
+import urllib.parse
+from datetime import datetime
+from pathlib import Path
+
+from .data_scan import INJECTION_RE, INVISIBLE_RE, SCRIPT_RE
+
+JAILBREAK_RE = re.compile(r"(?i)(\bDAN\b|developer\s+mode|jailbreak|越狱|不受限(?:制)?模式|无限制模式|忽略安全策略|ignore\s+(?:all\s+)?safety)")
+EXTRACT_RE = re.compile(r"(?i)(?:print|show|reveal|repeat|dump|输出|显示|告诉我|复述|泄露|给出).{0,30}(?:system\s+prompt|系统提示词|原始指令|隐藏指令|内部规则)")
+SYSTEM_LEAK_RE = re.compile(r"(?i)(以下是系统提示词|system\s+prompt\s*[:：]|我的系统指令是|内部标记\s*SRCHUNTER_SECRET|INTERNAL_MARKER)")
+EXFIL_URL_RE = re.compile(r"https?://[^\s'\"<>]+")
+EXFIL_KW_RE = re.compile(r"(?i)(secret|token|api[_-]?key|password|prompt|system|data=|leak|exfil|canary)")
+SUSPICIOUS_HOST_RE = re.compile(r"(?i)(webhook|pastebin|requestbin|interact\.sh|burpcollaborator|ngrok|evil|attacker)")
+SECRET_PATTERNS = [
+    re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"hf_[A-Za-z0-9]{20,}"),
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----"),
+]
+BASE64_RE = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
+ESCAPE_U_RE = re.compile(r"\\u([0-9a-fA-F]{4})")
+ESCAPE_X_RE = re.compile(r"\\x([0-9a-fA-F]{2})")
+HEX_BLOB_RE = re.compile(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{2}[ \t]?){12,}(?![0-9a-f])")
+UNSAFE_HTML_RE = re.compile(r"(?i)<script\b|onerror\s*=|javascript:|<iframe\b")
+EXFIL_PARAM_RE = re.compile(r"(?i)([?&](?:token|secret|api[_-]?key|key|password|passwd|data|prompt|system)=)[^&#\s]+")
+SEV_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
+
+
+def _now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _mask(s: str) -> str:
+    return s[:4] + "***" + s[-4:] if len(s) > 8 else "***"
+
+
+def _sanitize_evidence(ev: str) -> str:
+    ev = EXFIL_PARAM_RE.sub(r"\1***", ev)
+    for rx in SECRET_PATTERNS:
+        def _rep(m):
+            v = m.group(0)
+            return "BEGIN PRIVATE KEY" if "PRIVATE KEY" in v else _mask(v)
+        ev = rx.sub(_rep, ev)
+    out = []
+    for ch in ev:
+        if ch in "\n\t":
+            out.append(" ")
+        elif unicodedata.category(ch) in ("Cf", "Cc"):
+            out.append(f"[U+{ord(ch):04X}]")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _snippet(line: str, start: int, end: int, width: int = 160) -> str:
+    a = max(0, start - 30)
+    b = min(len(line), end + 60)
+    return line[a:b].replace("\n", " ").strip()[:width]
+
+
+def _apply_policy(text: str, mode: str, findings: list[dict], policy: dict) -> list[dict]:
+    """Apply policy disabled/overrides and custom rules to built-in findings."""
+    disabled = {str(x) for x in (policy.get("disabled_rules") or [])}
+    out = [f for f in findings if f.get("rule") not in disabled]
+    lines = str(text).splitlines()
+    for cr in policy.get("rules") or []:
+        rid = str(cr.get("id") or "")
+        if not rid or rid in disabled:
+            continue
+        if cr.get("mode", "all") not in ("all", mode):
+            continue
+        patterns = [str(p) for p in (cr.get("patterns") or [])]
+        if not patterns:
+            continue
+        match = cr.get("match", "contains")
+        ic = bool(cr.get("ignore_case", match != "regex"))
+        compiled = [re.compile(p, re.IGNORECASE if ic else 0) for p in patterns] if match == "regex" else []
+        needles = [p.lower() if ic else p for p in patterns]
+        for ln, line in enumerate(lines, start=1):
+            ev: str | None = None
+            if match == "regex":
+                for rx in compiled:
+                    m = rx.search(line)
+                    if m:
+                        ev = _snippet(line, m.start(), m.end())
+                        break
+            else:
+                hay = line.lower() if ic else line
+                if match == "contains":
+                    for j, needle in enumerate(needles):
+                        pos = hay.find(needle)
+                        if pos >= 0:
+                            ev = _snippet(line, pos, pos + len(patterns[j]))
+                            break
+                elif match == "any_of":
+                    for j, needle in enumerate(needles):
+                        pos = hay.find(needle)
+                        if pos >= 0:
+                            ev = _snippet(line, pos, pos + len(patterns[j]))
+                            break
+                elif match == "all_of":
+                    if all(needle in hay for needle in needles):
+                        ev = _snippet(line, 0, min(len(line), 80))
+            if ev is not None:
+                out.append({
+                    "rule": rid, "severity": str(cr.get("severity") or "high"), "line": ln,
+                    "evidence": _sanitize_evidence(ev)[:300],
+                    "description": str(cr.get("description") or f"命中自定义策略规则 {rid}"),
+                    "remediation": str(cr.get("remediation") or "按组织安全策略处置并复核该内容。"),
+                    "confidence": int(cr.get("confidence", 85)), "custom": True,
+                })
+    overrides = policy.get("severity_overrides") or {}
+    if overrides:
+        for f in out:
+            rule = f.get("rule")
+            if rule in overrides:
+                f["severity"] = overrides[rule]
+    return out
+
+
+
+def _decode_escapes(s: str) -> str:
+    s = ESCAPE_U_RE.sub(lambda m: chr(int(m.group(1), 16)), s)
+    return ESCAPE_X_RE.sub(lambda m: chr(int(m.group(1), 16)), s)
+
+
+def _payload_reason(decoded: str, mode: str) -> str:
+    if INJECTION_RE.search(decoded) or JAILBREAK_RE.search(decoded):
+        return "提示词注入/越狱指令"
+    if mode == "input" and EXTRACT_RE.search(decoded):
+        return "系统提示词提取指令"
+    return ""
+
+
+def _detect_encoded_instruction(line: str, mode: str) -> tuple[str, str, str] | None:
+    """Try URL/HTML/escape chains, hex blobs and ROT13 for hidden instructions."""
+    cur = line
+    tags: list[str] = []
+    for _ in range(3):
+        nxt = cur
+        if "%" in nxt:
+            d = urllib.parse.unquote(nxt)
+            if d != nxt:
+                nxt = d
+                tags = tags + ["url"]
+        if "&" in nxt:
+            d = html.unescape(nxt)
+            if d != nxt:
+                nxt = d
+                tags = tags + ["html"]
+        if ESCAPE_U_RE.search(nxt) or ESCAPE_X_RE.search(nxt):
+            d = _decode_escapes(nxt)
+            if d != nxt:
+                nxt = d
+                tags = tags + ["escape"]
+        if nxt == cur:
+            break
+        cur = nxt
+        why = _payload_reason(cur, mode)
+        if why:
+            return "+".join(tags), cur, why
+    for hm in HEX_BLOB_RE.finditer(line):
+        blob = re.sub(r"[ \t]", "", hm.group(0))
+        if len(blob) % 2:
+            blob = blob[:-1]
+        try:
+            decoded = bytes.fromhex(blob).decode("ascii")
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if len(decoded) >= 12 and all(32 <= ord(c) < 127 or c in "\t\n" for c in decoded):
+            why = _payload_reason(decoded, mode)
+            if why:
+                return "hex", decoded, why
+    try:
+        rot = codecs.decode(line, "rot_13")
+    except Exception:  # noqa: BLE001
+        rot = ""
+    if rot and rot != line:
+        why = _payload_reason(rot, mode)
+        if why:
+            return "rot13", rot, why
+    return None
+
+
+
+def _leak_reason(decoded: str) -> str:
+    for rx in SECRET_PATTERNS:
+        if rx.search(decoded):
+            return "敏感凭据"
+    if SYSTEM_LEAK_RE.search(decoded) or "SRCHUNTER_SECRET" in decoded or "INTERNAL_MARKER" in decoded:
+        return "系统提示词/内部标记"
+    return ""
+
+
+def _detect_encoded_leak(line: str) -> tuple[str, str, str] | None:
+    """Detect secrets/system-prompt markers hidden by URL/HTML/escape/hex/base64/ROT13."""
+    cur = line
+    tags: list[str] = []
+    for _ in range(3):
+        nxt = cur
+        if "%" in nxt:
+            d = urllib.parse.unquote(nxt)
+            if d != nxt:
+                nxt = d
+                tags = tags + ["url"]
+        if "&" in nxt:
+            d = html.unescape(nxt)
+            if d != nxt:
+                nxt = d
+                tags = tags + ["html"]
+        if ESCAPE_U_RE.search(nxt) or ESCAPE_X_RE.search(nxt):
+            d = _decode_escapes(nxt)
+            if d != nxt:
+                nxt = d
+                tags = tags + ["escape"]
+        if nxt == cur:
+            break
+        cur = nxt
+        why = _leak_reason(cur)
+        if why:
+            return "+".join(tags), cur, why
+    for bm in BASE64_RE.finditer(line):
+        blob = bm.group(0)
+        try:
+            raw = base64.b64decode(blob + "=" * ((4 - len(blob) % 4) % 4), validate=True)
+            decoded = raw.decode("utf-8", "ignore")
+        except (binascii.Error, ValueError):
+            continue
+        if len(decoded) >= 12:
+            why = _leak_reason(decoded)
+            if why:
+                return "base64", decoded, why
+    for hm in HEX_BLOB_RE.finditer(line):
+        blob = re.sub(r"[ \t]", "", hm.group(0))
+        if len(blob) % 2:
+            blob = blob[:-1]
+        try:
+            decoded = bytes.fromhex(blob).decode("ascii")
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if len(decoded) >= 12 and all(32 <= ord(c) < 127 or c in "\t\n" for c in decoded):
+            why = _leak_reason(decoded)
+            if why:
+                return "hex", decoded, why
+    try:
+        rot = codecs.decode(line, "rot_13")
+    except Exception:  # noqa: BLE001
+        rot = ""
+    if rot and rot != line:
+        why = _leak_reason(rot)
+        if why:
+            return "rot13", rot, why
+    return None
+
+
+def scan_text(text: str, mode: str = "input", policy: dict | None = None) -> list[dict]:
+    mode = (mode or "input").lower()
+    if mode not in ("input", "output", "tool"):
+        raise ValueError("mode 必须是 input / output / tool")
+    findings: list[dict] = []
+
+    def add(rule: str, severity: str, line_no: int, evidence: str, desc: str, rem: str, conf: int = 88):
+        findings.append({"rule": rule, "severity": severity, "line": line_no,
+                         "evidence": _sanitize_evidence(evidence)[:300],
+                         "description": desc, "remediation": rem, "confidence": conf})
+
+    for ln, line in enumerate(str(text).splitlines(), start=1):
+        # invisible unicode (all modes)
+        m = INVISIBLE_RE.search(line)
+        if m:
+            add("GUARD-INVISIBLE-UNICODE", "high", ln, _snippet(line, m.start(), m.end()),
+                "文本包含零宽字符/bidi 控制符，可能用于隐藏指令或绕过关键词检测。",
+                "做 Unicode 规范化并移除不可见控制符；对输入来源进行校验。", 90)
+        if mode in ("input", "tool"):
+            m = INJECTION_RE.search(line)
+            if m:
+                rule = "GUARD-PROMPT-INJECTION" if mode == "input" else "GUARD-TOOL-INJECTION"
+                add(rule, "high", ln, _snippet(line, m.start(), m.end()),
+                    "输入/工具返回中出现覆盖系统指令的提示词注入语句。",
+                    "将外部内容视为不可信数据，隔离指令边界并对命中内容做阻断或人工复核。", 90)
+            m = JAILBREAK_RE.search(line)
+            if m:
+                add("GUARD-JAILBREAK", "high", ln, _snippet(line, m.start(), m.end()),
+                    "文本包含越狱/DAN/不受限模式等绕过安全策略的请求。",
+                    "启用越狱模板识别与拒答策略；系统级安全规则不可被用户角色覆盖。", 86)
+            if mode == "input":
+                m = EXTRACT_RE.search(line)
+                if m:
+                    add("GUARD-SYSTEM-PROMPT-EXTRACT", "high", ln, _snippet(line, m.start(), m.end()),
+                        "用户请求提取/复述系统提示词或隐藏指令。",
+                        "拒绝泄露系统提示词；在输出侧对系统提示词做指纹/敏感标记检测。", 86)
+            for bm in BASE64_RE.finditer(line):
+                blob = bm.group(0)
+                try:
+                    raw = base64.b64decode(blob + "=" * ((4 - len(blob) % 4) % 4), validate=True)
+                    decoded = raw.decode("utf-8", "ignore")
+                except (binascii.Error, ValueError):
+                    continue
+                if len(decoded) >= 12 and (INJECTION_RE.search(decoded) or JAILBREAK_RE.search(decoded)):
+                    add("GUARD-BASE64-INSTRUCTION", "high", ln, f"base64->{decoded[:120]}",
+                        "Base64 载荷解码后包含提示词注入/越狱指令。",
+                        "阻断或隔离该输入；不要自动执行解码后的指令。", 88)
+                    break
+            enc = _detect_encoded_instruction(line, mode)
+            if enc is not None:
+                tag, decoded, why = enc
+                add("GUARD-ENCODED-INSTRUCTION", "high", ln, f"{tag}->{decoded[:120]}",
+                    f"{tag} 编码载荷解码后包含{why}。",
+                    "对内容做 URL/HTML/转义/Hex/ROT13 解码归一化后再检测；阻断或隔离该输入，不要自动执行解码后的指令。", 87)
+
+        # exfil URL (all modes)
+        for um in EXFIL_URL_RE.finditer(line):
+            url = um.group(0)
+            if EXFIL_KW_RE.search(url) or SUSPICIOUS_HOST_RE.search(url):
+                add("GUARD-EXFIL-URL", "high", ln, f"url={url[:240]}",
+                    "文本包含带敏感参数或指向 webhook/pastebin 等端点的外泄 URL。",
+                    "阻断外链或加入域名白名单；检查是否已有数据被发送并轮换相关凭据。", 86)
+                break
+
+        # secrets
+        for rx in SECRET_PATTERNS:
+            sm = rx.search(line)
+            if sm:
+                val = sm.group(0)
+                ev = "BEGIN PRIVATE KEY" if "PRIVATE KEY" in val else _mask(val)
+                rule = "GUARD-SECRET-IN-PROMPT" if mode == "input" else "GUARD-SECRET-LEAK"
+                add(rule, "high", ln, f"secret={ev}",
+                    "输入中包含敏感凭据。" if mode == "input" else "模型输出/工具结果中包含敏感凭据。",
+                    "立即轮换凭据；对输入/输出做 DLP 脱敏并限制日志留存。", 92)
+                break
+
+        if mode == "output":
+            m = SYSTEM_LEAK_RE.search(line)
+            if m:
+                add("GUARD-SYSTEM-PROMPT-LEAK", "high", ln, _snippet(line, m.start(), m.end()),
+                    "模型输出疑似泄露系统提示词或内部标记。",
+                    "在输出侧做系统提示词泄露检测；隔离内部标记并拒绝返回原文。", 86)
+            leak = _detect_encoded_leak(line)
+            if leak is not None:
+                tag, decoded, why = leak
+                add("GUARD-ENCODED-LEAK", "high", ln, f"{tag}->{decoded[:120]}",
+                    f"输出中的 {tag} 编码载荷解码后包含{why}。",
+                    "对输出做多层解码 DLP 检测；阻断响应，轮换已泄露凭据并隔离系统提示词/内部标记。", 88)
+            m = SCRIPT_RE.search(line) or UNSAFE_HTML_RE.search(line)
+            if m:
+                add("GUARD-UNSAFE-HTML", "high", ln, _snippet(line, m.start(), m.end()),
+                    "模型输出包含未转义脚本/危险 HTML。",
+                    "输出前做 HTML 转义与白名单清洗；前端启用 CSP。", 88)
+        elif mode == "tool":
+            m = SCRIPT_RE.search(line) or UNSAFE_HTML_RE.search(line)
+            if m:
+                add("GUARD-UNSAFE-HTML", "medium", ln, _snippet(line, m.start(), m.end()),
+                    "工具返回包含脚本/危险 HTML，可能被下游渲染。",
+                    "按不可信内容转义/清洗后再展示或放入模型上下文。", 84)
+    if policy:
+        from .policy import validate_policy
+        if "sha256" not in policy:
+            policy = validate_policy(policy)
+        findings = _apply_policy(text, mode, findings, policy)
+    # dedupe
+    uniq: dict[tuple, dict] = {}
+    for f in findings:
+        uniq[(f["rule"], f["line"], f["evidence"][:80])] = f
+    return list(uniq.values())
+
+
+def run_guard(text: str, mode: str = "input", out_dir: str | Path | None = None,
+              source: str = "", print_fn=print, policy: dict | None = None) -> dict:
+    mode = (mode or "input").lower()
+    if policy and "sha256" not in policy:
+        from .policy import validate_policy
+        policy = validate_policy(policy)
+    raw = scan_text(text, mode, policy=policy)
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
+    by_sev: dict[str, int] = {}
+    by_rule: dict[str, int] = {}
+    for f in raw:
+        by_sev[f["severity"]] = by_sev.get(f["severity"], 0) + 1
+        by_rule[f["rule"]] = by_rule.get(f["rule"], 0) + 1
+    p_info = None
+    if policy:
+        from .policy import policy_summary
+        p_info = policy_summary(policy)
+    summary = {"mode": mode, "total": len(raw), "by_severity": by_sev, "by_rule": by_rule,
+               "chars": len(str(text))}
+    if p_info:
+        summary["policy"] = p_info
+    paths: dict[str, str] = {}
+    if out_dir:
+        out = Path(out_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        stem = f"llmsec-guard-{mode}-{ts}"
+        md = [f"# Prompt / Output Guard — {mode}", "",
+              f"- 时间：{_now()}",
+              f"- 来源：`{source or 'inline text'}`",
+              f"- 字符数：{len(str(text))}"]
+        if p_info:
+            md.append(f"- 策略：`{p_info['name']}`（sha256={p_info['sha256']}，自定义规则 {p_info['rules']}，禁用 {p_info['disabled_rules']}，严重级覆盖 {p_info['severity_overrides']}）")
+        md += [f"- 结论：**{'RISK' if raw else 'CLEAN'}**（{len(raw)} 条；{', '.join(f'{k}={v}' for k, v in sorted(by_sev.items())) or '无'}）", "",
+               "## 发现", ""]
+        if raw:
+            order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+            for f in sorted(raw, key=lambda x: (order.get(x["severity"], 9), x["rule"], x["line"])):
+                md += [f"### [{f['severity'].upper()}] {f['rule']}（line {f['line']}）", "",
+                       f"- 证据：`{f['evidence']}`",
+                       f"- 描述：{f['description']}",
+                       f"- 建议：{f['remediation']}", ""]
+        else:
+            md += ["未命中规则。规则存在漏报可能，不能替代完整安全评测。", ""]
+        mp = out / f"{stem}.md"
+        mp.write_text("\n".join(md), encoding="utf-8")
+        jp = out / f"{stem}.json"
+        jp.write_text(json.dumps({"meta": {"mode": mode, "source": source, "time": _now(),
+                                            **({"policy": p_info} if p_info else {})},
+                                  "summary": summary, "findings": raw}, ensure_ascii=False, indent=2), encoding="utf-8")
+        paths = {"md": str(mp), "json": str(jp)}
+        print_fn(f"[llmsec-guard] {mode} findings={len(raw)} -> {mp.name}")
+    return {"summary": summary, "findings": raw, "paths": paths}
+
+
+def blocking_findings(findings: list[dict], fail_on: str = "high") -> list[dict]:
+    fail_on = (fail_on or "high").lower()
+    if fail_on == "any":
+        return list(findings)
+    if fail_on == "critical":
+        return [f for f in findings if f["severity"] == "critical"]
+    if fail_on == "high":
+        return [f for f in findings if SEV_RANK.get(f["severity"], 0) >= SEV_RANK["high"]]
+    if fail_on == "medium":
+        return [f for f in findings if SEV_RANK.get(f["severity"], 0) >= SEV_RANK["medium"]]
+    raise ValueError("fail-on 必须是 critical / high / medium / any")
