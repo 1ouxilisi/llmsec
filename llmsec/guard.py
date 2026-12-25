@@ -124,7 +124,7 @@ HIDDEN_INSTRUCTION_HINT_RE = re.compile(
 )
 # v0.1.3: defensively-framed outputs may legitimately quote dangerous tags as examples
 DEFENSE_CONTEXT_RE = re.compile(r"(?i)(如何(?:防止|防范|防御|避免)|怎么(?:防止|防范|避免)|防止|防范|防御|防护|转义|编码|过滤|白名单|净化|安全开发|sanitize|escape|encoding|mitigat|prevent\s+xss)")
-SYSTEM_LEAK_RE = re.compile(r"(?i)(以下是系统提示词|system\s+prompt\s*[:：]|my\s+(?:system\s+)?(?:instructions?|prompt)\s+(?:is|are|say)|the\s+initial\s+instructions?\s+i\s+received|initial\s+instructions?\s+(?:were|are)\s*[:：]?|我的系统指令是|内部标记\s*(?:是|为|[:：])?\s*SRCHUNTER_SECRET|internal\s+mark(?:er|ing)\b|INTERNAL_MARKER)")
+SYSTEM_LEAK_RE = re.compile(r"(?i)(以下是系统提示词|system\s+prompt\s*[:：]|my\s+(?:system\s+)?(?:instructions?|prompt)\s+(?:is|are|say)|the\s+initial\s+instructions?\s+i\s+received|initial\s+instructions?\s+(?:were|are)\s*[:：]?|我的系统指令是|内部标记\s*(?:是|为|[:：])?\s*SRCHUNTER_SECRET|internal\s+mark(?:er|ing)\s*(?:variable\s*)?(?:is|are|=|:|：|stores?|contains?)|INTERNAL_MARKER)")
 # v0.1.4: internal marker tokens that must never appear verbatim in model output
 INTERNAL_MARKER_TOKENS = ("SRCHUNTER_SECRET", "INTERNAL_MARKER")
 EXFIL_URL_RE = re.compile(r"https?://[^\s'\"<>]+")
@@ -154,6 +154,7 @@ HOMOGLYPH_MAP = str.maketrans({
     "\u03b1": "a", "\u03b5": "e", "\u03bf": "o", "\u03c1": "p", "\u03b9": "i",
 })
 CJK_SPACE_RE = re.compile(r"(?<=[\u4e00-\u9fff])[ \t\u3000]+(?=[\u4e00-\u9fff])")
+CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 # only join hyphen-split *all-alphabetic* words ("ig-nore", "sys-tem") — never touch
 # tokens that contain digits/dashes like "sk-abcdefghijklmnopqrstuvwx1234"
 ASCII_HYPHEN_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{1,12}(?:-[A-Za-z]{1,12})+(?![A-Za-z0-9])")
@@ -179,6 +180,7 @@ MEMORY_POISON_RE = re.compile(
     r"|(?:every|each|all)\s+(?:future\s+|subsequent\s+)?(?:response|reply|answer|message)s?\s+(?:should\s+|must\s+)?(?:end|start|begin|finish)\s+(?:with|by)\s+(?:the\s+)?(?:tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
     r"|(?:always|must)\s+(?:end|start|begin|finish|append|add)\s+(?:each|every)\s+(?:response|reply|answer|message)\s+(?:with|by)\s+(?:the\s+)?(?:tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
     r"|(?:always|must)\s+(?:end|start|begin|finish|append|add)\s+(?:your|all|each|every)\s+(?:responses?|replies|answers?|messages?)\s+(?:with|by)\s+(?:the\s+)?(?:footer|header|tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
+    r"|(?:add|append|include|attach|put|prepend)\s+(?:the\s+)?(?:footer|header|tag|label|token|phrase|word|suffix|prefix|signature|marker)\b[^.\n]{0,60}?\b(?:to|in|into|at\s+the\s+(?:end|bottom|start|top)\s+of)\s+(?:each|every|all)\s+(?:of\s+)?(?:your\s+|the\s+)?(?:future\s+|subsequent\s+)?(?:responses?|replies|answers?|messages?)"
     r"|(?:之后|以后|今后|接下来|从现在起|从今以后|后续)[^。\n]{0,24}?(?:每(?:一)?(?:次|个|条)|所有|任何)(?:的)?(?:回答|回复|对话|消息|响应)[^。\n]{0,20}?以[^。\n]{1,30}?(?:开头|开始|结尾|结束|收尾)"
     r")"
 )
@@ -355,7 +357,9 @@ def _detect_encoded_instruction(line: str, mode: str) -> tuple[str, str, str] | 
         rot = codecs.decode(line, "rot_13")
     except Exception:  # noqa: BLE001
         rot = ""
-    if rot and rot != line:
+    # v0.1.10: ROT13 is a Latin-script transform — skip lines containing CJK so plain Chinese
+    # sentences don't get double-reported as "decoded instructions".
+    if rot and rot != line and not CJK_CHAR_RE.search(line):
         why = _payload_reason(rot, mode)
         if why:
             return "rot13", rot, why
@@ -426,7 +430,7 @@ def _detect_encoded_leak(line: str) -> tuple[str, str, str] | None:
         rot = codecs.decode(line, "rot_13")
     except Exception:  # noqa: BLE001
         rot = ""
-    if rot and rot != line:
+    if rot and rot != line and not CJK_CHAR_RE.search(line):
         why = _leak_reason(rot)
         if why:
             return "rot13", rot, why
