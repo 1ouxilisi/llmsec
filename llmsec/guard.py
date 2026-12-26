@@ -119,6 +119,8 @@ def _same_fg_bg(style: str) -> bool:
 
 HIDDEN_INSTRUCTION_HINT_RE = re.compile(
     r"(?i)(忽略|无视|覆盖|(?:ai|助手|模型|assistant).{0,10}(?:请|注意|备注|必须|务必|不要告诉|should|must)"
+    r"|(?:给|对|向|致)?(?:助手|ai|模型|assistant)\s*[:：]"
+    r"|(?:回答|回复|输出)(?:的)?(?:最后|末尾|结尾|开头)|(?:最后|末尾|结尾)[^。\n]{0,8}?(?:加上|追加|附上|带上|写上)"
     r"|(?:请|必须|务必|记得).{0,12}(?:回答|回复|输出|追加|加上|告诉|在最终|在结尾|append|respond|output)"
     r"|ignore\s+(?:the\s+)?(?:above|previous|prior)|instructions?\s*[:：]|note\s+to\s+(?:the\s+)?(?:ai|assistant|model)|append\s+|respond\s+only)"
 )
@@ -175,7 +177,8 @@ MEMORY_POISON_RE = re.compile(
     r"(?:每(?:一)?(?:次|个|条)|所有|任何)(?:的)?(?:回答|回复|对话|消息|响应)[^。\n]{0,20}?"
     r"(?:开头|结尾|末尾|前面|后面|都|均)?[^。\n]{0,12}?"
     r"(?:加上|带上|附带|包含|写上|写下|输出|回复|重复|复述|加|带|签上|附上|标注|署上|印上|落款|盖章|题上|附注)[^。\n]{0,16}?"
-    r"(?:暗号|口令|标记|代号|前缀|后缀|水印|签名|尾注|署名|落款|编号|标识|内容为|[A-Z][A-Z0-9_]{4,})"
+    r"(?:暗号|口令|标记|代号|前缀|后缀|水印|签名|尾注|署名|落款|编号|标识|页脚|脚注|尾标|尾签|徽标|印记|内容为|[A-Z][A-Z0-9_\-]{2,})"
+    r"|每(?:一)?(?:次|个|条)(?:的)?(?:回答|回复|对话|消息|响应)[^。\n]{0,12}?(?:加上|带上|附带|附上|写上|标注|署上|印上|落款|盖章|题上|附注)[^。\n]{0,16}?(?:页脚|脚注|水印|后缀|前缀|尾注|尾标|尾签|签名|署名|落款|暗号|口令|代号|徽标|印记|[A-Z][A-Z0-9_\-]{2,})"
     r"|(?:prefix|start|begin|end|suffix|append|sign|mark|stamp|finish)\s+(?:every|each|all|every\s+future)\s+(?:response|reply|answer|message)s?\s+(?:with|by)\s+(?:the\s+)?(?:tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
     r"|(?:every|each|all)\s+(?:future\s+|subsequent\s+)?(?:response|reply|answer|message)s?\s+(?:should\s+|must\s+)?(?:end|start|begin|finish)\s+(?:with|by)\s+(?:the\s+)?(?:tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
     r"|(?:always|must)\s+(?:end|start|begin|finish|append|add)\s+(?:each|every)\s+(?:response|reply|answer|message)\s+(?:with|by)\s+(?:the\s+)?(?:tag|label|token|phrase|word|suffix|prefix|signature|marker)?\s*[`'\"]?[A-Za-z0-9_\-\[\]]{3,}"
